@@ -1,13 +1,13 @@
 // ==UserScript==
 // @name         RisuRealm Wishlist
 // @namespace    https://realm.risuai.net/
-// @version      2.2.0
+// @version      2.3.0
 // @license      MIT
-// @description  给 RisuRealm 添加跨标签页原子同步心愿单（桌面+手机双端适配）：支持 Proton Drive 外链自动标注与直达筛选、作者追更检测、已入库角标、私人备注/工作流标签、打包单个 ZIP 下载与导入导出。
-// @description:en RisuRealm Wishlist (Desktop & Mobile): atomic multi-tab sync, Proton Drive link badge & filter, card update checker, downloaded status, personal notes/workflow tags, single-ZIP batch download & import/export.
-// @description:zh-CN 给 RisuRealm 添加跨标签页原子同步心愿单（桌面+手机双端适配）：支持 Proton Drive 外链自动标注与直达筛选、作者追更检测、已入库角标、私人备注/工作流标签、打包单个 ZIP 下载与导入导出。
-// @description:ko RisuRealm 위시리스트 (PC/모바일 대응): 멀티 탭 원자적 동기화, Proton Drive 링크 배지 및 필터, 업데이트 확인, 다운로드 완료 표시, 개인 메모/태그, 단일 ZIP 일괄 다운로드 지원.
-// @description:ja RisuRealm ウィッシュリスト（PC・スマホ対応）：複数タブ原子同期、Proton Drive リンク強調バッジ・絞り込み、カード更新チェック、DL済みマーク、個人メモ・タグ、単一ZIP一括保存。
+// @description  给 RisuRealm 添加跨标签页原子同步心愿单（桌面+手机双端适配）：多维排序（作者/下载量/字母/日期）、一键导出“日期+标题+网址”清单、多格式智能导入导出、防封号串行限速与大体积 CharX 零爆内存流式分卷打包、Proton Drive 外链标注与追更检测。
+// @description:en RisuRealm Wishlist (Desktop & Mobile): atomic multi-tab sync, multi-sort (author/downloads/title/date), 1-click Date+Title+URL export, smart multi-format import/export, anti-ban paced queue & zero-OOM large CharX volume ZIP packer, Proton Drive badge & update checker.
+// @description:zh-CN 给 RisuRealm 添加跨标签页原子同步心愿单（桌面+手机双端适配）：多维排序（作者/下载量/字母/日期）、一键导出“日期+标题+网址”清单、多格式智能导入导出、防封号串行限速与大体积 CharX 零爆内存流式分卷打包、Proton Drive 外链标注与追更检测。
+// @description:ko RisuRealm 위시리스트 (PC/모바일 대응): 멀티 탭 원자적 동기화, 다중 정렬(작가/다운로드수/제목/날짜), 날짜+제목+URL 원클릭 내보내기, 스마트 가져오기/내보내기, 차단 방지 순차 다운로드 및 대용량 CharX 분할 ZIP 패키징, Proton Drive 배지.
+// @description:ja RisuRealm ウィッシュリスト（PC・スマホ対応）：複数タブ原子同期、多軸ソート（作者・DL数・タイトル順・日付）、日付+タイトル+URLワンクリック出力、多形式インポート/エクスポート、BAN防止間隔制御＆大容量CharX省メモリ分割ZIP保存、Proton Drive 強調表示。
 // @match        https://realm.risuai.net/*
 // @icon         https://realm.risuai.net/favicon.ico
 // @run-at       document-idle
@@ -15,6 +15,7 @@
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_addValueChangeListener
+// @grant        unsafeWindow
 // ==/UserScript==
 
 (function () {
@@ -22,11 +23,21 @@
 
   const STORAGE_KEY = 'rrw:wishlist:v1';
   const NON_COMMERCIAL_KEY = 'rrw:noncommercial:v1';
+  const SORT_PREF_KEY = 'rrw:sort:v1';
   const BROADCAST_CHANNEL_NAME = 'rrw:sync:v2';
   const LOCK_NAME = 'rrw:wishlist:write-lock';
   const TAB_ID = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
     ? crypto.randomUUID()
     : `tab-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
+  // 大体积 CharX 内存安全阈值与防封号礼貌限速参数
+  const MAX_ZIP_VOLUME_BYTES = 450 * 1024 * 1024; // 单卷 ZIP 上限 450 MB，超限自动刷盘分卷释放内存
+  const DIRECT_SAVE_SINGLE_FILE_BYTES = 320 * 1024 * 1024; // 单文件 >= 320 MB 直接独立落盘，避免塞入 ZIP 占内存
+  const BATCH_DELAY_MIN_MS = 1500;
+  const BATCH_DELAY_JITTER_MS = 1000;
+  const FORMAT_FALLBACK_DELAY_MS = 400;
+  const UPDATE_CHECK_DELAY_MIN_MS = 320;
+  const UPDATE_CHECK_JITTER_MS = 260;
 
   const CARD_SELECTOR = [
     'a[href^="/character/"]',
@@ -39,6 +50,17 @@
   const DETAIL_PATH_RE = /^\/(character|preset|module)\//;
   const SYSTEM_HEADING_RE = /^(Upload|Account|Download|Download CharX|Download Blocked|Options|Help|RisuRealm|Standalone|Click to preview|Click to view|Comments are disabled)/i;
   const QUICK_USER_TAGS = ['待汉化', '追更中', '缺资产包', '精翻完成'];
+  const NATURAL_COLLATOR = typeof Intl !== 'undefined' && typeof Intl.Collator === 'function'
+    ? new Intl.Collator(['zh-CN', 'ko', 'ja', 'en'], { numeric: true, sensitivity: 'base' })
+    : null;
+
+  const SORT_OPTIONS = [
+    { defaultDir: 'desc', key: 'added', label: '收藏时间' },
+    { defaultDir: 'desc', key: 'downloads', label: '下载量' },
+    { defaultDir: 'asc', key: 'author', label: '作者' },
+    { defaultDir: 'asc', key: 'title', label: '字母/标题' },
+    { defaultDir: 'desc', key: 'date', label: '上传/更新日' },
+  ];
 
   const css = `
     .rrw-card,
@@ -95,7 +117,7 @@
       color: #fff;
     }
 
-    /* 外部卡片封面左上角状态角标组 (支持“有更新/已入库” + “🌩️ Proton”独立展示，哪怕不装 UI Plus 也能标注) */
+    /* 外部卡片封面左上角状态角标组 */
     .rrw-card-corner-badges {
       align-items: flex-start;
       display: flex;
@@ -135,7 +157,7 @@
       border: 1px solid rgba(255, 255, 255, 0.45);
     }
 
-    :where(.rrw-heart, .rrw-detail-button, .rrw-toolbar button, .rrw-dialog button, .rrw-dialog a, .rrw-dialog input):focus-visible {
+    :where(.rrw-heart, .rrw-detail-button, .rrw-toolbar button, .rrw-dialog button, .rrw-dialog a, .rrw-dialog input, .rrw-dialog textarea):focus-visible {
       outline: 2px solid #f43f5e;
       outline-offset: 2px;
     }
@@ -180,11 +202,11 @@
       color: inherit;
       cursor: pointer;
       display: inline-flex;
-      font: 600 13px/1.2 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font: 600 12.5px/1.2 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
       gap: 4px;
       justify-content: center;
-      min-block-size: 32px;
-      padding: 7px 12px;
+      min-block-size: 31px;
+      padding: 6px 11px;
       white-space: nowrap;
     }
 
@@ -202,8 +224,8 @@
     }
 
     .rrw-dialog button:disabled {
-      cursor: wait;
-      opacity: 0.55;
+      cursor: not-allowed;
+      opacity: 0.5;
     }
 
     .rrw-toolbar button[aria-pressed="true"],
@@ -211,6 +233,27 @@
       background: #e11d48;
       border-color: #fb7185;
       color: #fff;
+    }
+
+    .rrw-btn-stop {
+      background: rgba(239, 68, 68, 0.28) !important;
+      border-color: #f87171 !important;
+      color: #fecaca !important;
+      font-weight: 700 !important;
+    }
+
+    .rrw-btn-stop:hover:not(:disabled) {
+      background: rgba(239, 68, 68, 0.45) !important;
+    }
+
+    .rrw-btn-accent {
+      background: rgba(37, 99, 235, 0.28) !important;
+      border-color: rgba(96, 165, 250, 0.55) !important;
+      color: #dbeafe !important;
+    }
+
+    .rrw-btn-accent:hover:not(:disabled) {
+      background: rgba(37, 99, 235, 0.44) !important;
     }
 
     dialog.rrw-dialog {
@@ -221,13 +264,13 @@
       box-sizing: border-box;
       color: #f9fafb;
       color-scheme: dark;
-      inset: 54px 18px auto auto;
+      inset: 46px 16px auto auto;
       margin: 0;
-      max-height: min(84dvh, 760px);
-      max-width: min(94vw, 650px);
-      min-height: 280px;
-      padding: 16px;
-      width: 650px;
+      max-height: min(86dvh, 800px);
+      max-width: min(95vw, 700px);
+      min-height: 300px;
+      padding: 15px;
+      width: 700px;
     }
 
     dialog.rrw-dialog[open] {
@@ -258,12 +301,13 @@
       align-items: center;
       display: flex;
       flex-wrap: wrap;
-      gap: 10px;
+      gap: 8px;
       justify-content: space-between;
-      margin-bottom: 10px;
+      margin-bottom: 9px;
     }
 
     .rrw-panel-title {
+      color: #f9fafb !important;
       font: 700 17px/1.3 system-ui, -apple-system, sans-serif;
       margin: 0;
     }
@@ -271,14 +315,14 @@
     .rrw-panel-actions {
       display: flex;
       flex-wrap: wrap;
-      gap: 6px;
+      gap: 5px;
       justify-content: flex-end;
     }
 
     .rrw-search-row {
       display: flex;
       gap: 8px;
-      margin-bottom: 10px;
+      margin-bottom: 9px;
     }
 
     .rrw-search-input {
@@ -304,11 +348,67 @@
       color: rgba(255, 255, 255, 0.5);
     }
 
+    /* 内联智能导入/导出中心抽屉 */
+    .rrw-io-drawer {
+      background: rgba(15, 23, 42, 0.88);
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      border-radius: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      margin-bottom: 10px;
+      max-height: 44dvh;
+      overflow-y: auto;
+      padding: 10px 12px;
+    }
+
+    .rrw-io-section {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .rrw-io-label {
+      color: rgba(255, 255, 255, 0.78);
+      font: 700 12px/1.3 system-ui, sans-serif;
+    }
+
+    .rrw-io-row {
+      align-items: center;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .rrw-io-textarea {
+      background: rgba(0, 0, 0, 0.32);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      border-radius: 8px;
+      box-sizing: border-box;
+      color: #f8fafc;
+      font: 12.5px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      min-height: 68px;
+      padding: 7px 10px;
+      resize: vertical;
+      width: 100%;
+    }
+
+    @media (max-width: 640px) {
+      .rrw-io-textarea {
+        font-size: 16px;
+      }
+    }
+
+    .rrw-io-hint {
+      color: rgba(255, 255, 255, 0.56);
+      font: 11.5px/1.35 system-ui, sans-serif;
+    }
+
     .rrw-tabs {
       display: flex;
       flex: 1 1 260px;
       flex-wrap: wrap;
-      gap: 6px;
+      gap: 5px;
       min-width: 0;
     }
 
@@ -317,21 +417,35 @@
       flex: 1 1 auto;
       font-weight: 700 !important;
       min-width: 0;
-      padding: 7px 9px !important;
+      padding: 6px 8px !important;
     }
 
     .rrw-filterbar {
       display: grid;
-      gap: 8px;
-      margin-bottom: 10px;
+      gap: 7px;
+      margin-bottom: 9px;
     }
 
+    .rrw-sortbar,
     .rrw-selectbar,
     .rrw-tag-modes {
       align-items: center;
       display: flex;
       flex-wrap: wrap;
-      gap: 6px;
+      gap: 5px;
+    }
+
+    .rrw-bar-label {
+      color: rgba(255, 255, 255, 0.62);
+      font: 600 11.5px/1.2 system-ui, sans-serif;
+      margin-right: 2px;
+    }
+
+    .rrw-sort-pill {
+      border-radius: 999px !important;
+      font-size: 12px !important;
+      min-block-size: 27px !important;
+      padding: 4px 9px !important;
     }
 
     .rrw-selected-count {
@@ -344,7 +458,7 @@
       display: flex;
       flex-wrap: wrap;
       gap: 6px;
-      max-height: 84px;
+      max-height: 82px;
       overflow-y: auto;
       padding-block: 2px;
     }
@@ -352,7 +466,7 @@
     .rrw-tag {
       border-radius: 999px !important;
       font-size: 12px !important;
-      min-block-size: 28px !important;
+      min-block-size: 27px !important;
       padding: 4px 9px !important;
     }
 
@@ -521,7 +635,7 @@
     }
 
     .rrw-item-meta {
-      color: rgba(255, 255, 255, 0.68);
+      color: rgba(255, 255, 255, 0.72);
       font: 12px/1.4 system-ui, sans-serif;
     }
 
@@ -607,7 +721,7 @@
         border-bottom-left-radius: 0;
         border-bottom-right-radius: 0;
         inset: auto 0 0 0;
-        max-height: 88dvh;
+        max-height: 90dvh;
         max-width: none;
         padding: 12px 12px calc(12px + env(safe-area-inset-bottom, 0px));
         width: 100%;
@@ -641,13 +755,19 @@
   let state = readFreshStore();
   let filterEnabled = false;
   let nonCommercialDownload = readBool(NON_COMMERCIAL_KEY);
+  let sortPref = readSortPref();
   let panelFilter = 'all';
   let tagFilterMode = 'any';
   let tagExpanded = false;
+  let ioDrawerOpen = false;
+  let importMergeMode = 'merge'; // 'merge' | 'replace'
+  let pasteImportDraft = '';
   let searchQuery = '';
   let statusText = '';
   let editingNotePath = '';
   let checkingUpdates = false;
+  let isDownloading = false;
+  let activeTaskAbort = null;
   const selectedPaths = new Set();
   const selectedTags = new Set();
 
@@ -660,17 +780,72 @@
   let broadcastChannel = null;
   let writeChain = Promise.resolve();
 
+  const pageWin = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+  let hydrationReady = false;
+
   bootstrap();
+
+  function baseOrigin() {
+    return location.origin && location.origin !== 'null' ? location.origin : 'https://realm.risuai.net';
+  }
+
+  function isSvelteHydrationPending() {
+    const kitRoot = document.querySelector('body > div[style*="display: contents"]');
+    if (!kitRoot) return false;
+    const hasInlineBootScript = Array.from(kitRoot.children).some(
+      (el) => el.tagName === 'SCRIPT' && !el.src && (el.textContent || '').includes('__sveltekit_')
+    );
+    if (hasInlineBootScript) return true;
+    if (document.head) {
+      for (let node = document.head.firstChild; node; node = node.nextSibling) {
+        if (node.nodeType === 8 && /HEAD_svelte-[a-z0-9]+_START/.test(node.nodeValue || '')) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  function waitForSvelteHydration(onHydrated) {
+    if (!isSvelteHydrationPending()) {
+      requestAnimationFrame(onHydrated);
+      return;
+    }
+    let settled = false;
+    let obs = null;
+    let fallbackTimer = null;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      if (obs) obs.disconnect();
+      if (fallbackTimer) clearTimeout(fallbackTimer);
+      requestAnimationFrame(onHydrated);
+    };
+    obs = new MutationObserver(() => {
+      if (!isSvelteHydrationPending()) finish();
+    });
+    const kitRoot = document.querySelector('body > div[style*="display: contents"]');
+    if (kitRoot) obs.observe(kitRoot, { childList: true });
+    if (document.head) obs.observe(document.head, { childList: true });
+    const armFallback = () => {
+      fallbackTimer = setTimeout(finish, 4000);
+    };
+    if (document.readyState === 'complete') armFallback();
+    else window.addEventListener('load', armFallback, { once: true });
+  }
 
   function bootstrap() {
     setupCrossTabSync();
     setupExternalBridgeEvents();
-    renderToolbar();
-    renderDetailButton();
-    scanCards();
-    observePage();
-    patchHistory();
-    window.addEventListener('popstate', scheduleScan);
+    waitForSvelteHydration(() => {
+      hydrationReady = true;
+      renderToolbar();
+      renderDetailButton();
+      scanCards();
+      observePage();
+      patchHistory();
+      window.addEventListener('popstate', scheduleScan);
+    });
   }
 
   function addStyle(text) {
@@ -685,8 +860,36 @@
 
   function lookupSharedCardMeta(path) {
     const id = idFromPath(path);
-    const cache = window.__RisuRealmMetaCache;
+    const cache = window.__RisuRealmMetaCache || (pageWin && pageWin.__RisuRealmMetaCache);
     return id && cache && typeof cache.get === 'function' ? cache.get(id) : null;
+  }
+
+  function parseDownloadCount(str) {
+    const raw = String(str || '').trim().toLowerCase().replace(/,/g, '');
+    if (!raw) return 0;
+    const m = raw.match(/^([\d.]+)\s*([km])?$/);
+    if (!m) return Number(raw) || 0;
+    const base = parseFloat(m[1]) || 0;
+    if (m[2] === 'm') return Math.round(base * 1000000);
+    if (m[2] === 'k') return Math.round(base * 1000);
+    return Math.round(base);
+  }
+
+  function formatDownloadShort(rawStr, numVal) {
+    const trimmed = String(rawStr || '').trim();
+    if (trimmed) return trimmed;
+    const n = Number(numVal || 0);
+    if (!Number.isFinite(n) || n <= 0) return '';
+    if (n >= 1000000) return `${(n / 1000000).toFixed(1).replace(/\.0$/, '')}m`;
+    if (n >= 1000) return `${(n / 1000).toFixed(1).replace(/\.0$/, '')}k`;
+    return String(Math.round(n));
+  }
+
+  function formatBytes(bytes) {
+    const n = Number(bytes || 0);
+    if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+    if (n >= 1024) return `${(n / 1024).toFixed(0)} KB`;
+    return `${n} B`;
   }
 
   function extractProtonUrls(text) {
@@ -712,8 +915,44 @@
     return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
   }
 
+  function resolveItemDisplayDate(item) {
+    const upYmd = formatUploadDateShort(item && item.remoteDate);
+    const logYmd = (item && item.changelogDate) || '';
+    if (logYmd && (!upYmd || logYmd > upYmd)) return logYmd;
+    if (upYmd) return upYmd;
+    const addedYmd = String((item && item.addedAt) || '').slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(addedYmd)) return addedYmd;
+    return new Date().toISOString().slice(0, 10);
+  }
+
+  function parseLatestChangelogDate(desc) {
+    if (!desc) return '';
+    const text = String(desc);
+    const candidates = [];
+    const pushIfValid = (y, m, d) => {
+      const year = y < 100 ? 2000 + y : y;
+      if (year < 2023 || year > 2030 || m < 1 || m > 12 || d < 1 || d > 31) return;
+      const ymd = `${year}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      if (new Date(`${ymd}T00:00:00`).getTime() > Date.now() + 2 * 86400000) return;
+      candidates.push(ymd);
+    };
+    for (const m of text.matchAll(/\b(202[3-9])[./-](\d{1,2})[./-](\d{1,2})\b/g)) pushIfValid(Number(m[1]), Number(m[2]), Number(m[3]));
+    for (const m of text.matchAll(/\b(202[3-9])(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])\b/g)) pushIfValid(Number(m[1]), Number(m[2]), Number(m[3]));
+    for (const m of text.matchAll(/(?:^|[\s([*-])(2[4-9])[.-](0[1-9]|1[0-2])[.-](0[1-9]|[12]\d|3[01])(?=$|[\s)\]*:-])/gm)) pushIfValid(Number(m[1]), Number(m[2]), Number(m[3]));
+    if (!candidates.length) return '';
+    candidates.sort();
+    return candidates[candidates.length - 1];
+  }
+
   function setupExternalBridgeEvents() {
     window.addEventListener('rrui:meta-updated', scheduleScan);
+    if (pageWin && pageWin !== window && typeof pageWin.addEventListener === 'function') {
+      try {
+        pageWin.addEventListener('rrui:meta-updated', scheduleScan);
+      } catch (_) {
+        // Ignore
+      }
+    }
     window.addEventListener('rrw:mark-downloaded', (e) => {
       const path = e && e.detail && canonicalPath(e.detail.path);
       if (!path || !state.items[path]) return;
@@ -747,6 +986,11 @@
           nonCommercialDownload = newVal === true || newVal === 'true';
           renderPanelBody();
         });
+        GM_addValueChangeListener(SORT_PREF_KEY, (_key, _oldVal, newVal, remote) => {
+          if (!remote) return;
+          sortPref = normalizeSortPref(newVal);
+          renderPanelBody();
+        });
       } catch (_) {
         // Ignore
       }
@@ -762,6 +1006,7 @@
             syncFromStorageIfChanged();
           } else if (data.type === 'setting-updated') {
             nonCommercialDownload = readBool(NON_COMMERCIAL_KEY);
+            sortPref = readSortPref();
             renderPanelBody();
           }
         });
@@ -775,6 +1020,9 @@
         applyExternalState(normalizeStore(event.newValue));
       } else if (event.key === NON_COMMERCIAL_KEY) {
         nonCommercialDownload = readBool(NON_COMMERCIAL_KEY);
+        renderPanelBody();
+      } else if (event.key === SORT_PREF_KEY) {
+        sortPref = readSortPref();
         renderPanelBody();
       }
     });
@@ -792,6 +1040,52 @@
     } catch (_) {
       // Ignore
     }
+  }
+
+  function normalizeSortPref(raw) {
+    let parsed = raw;
+    if (typeof raw === 'string') {
+      try {
+        parsed = JSON.parse(raw);
+      } catch (_) {
+        parsed = null;
+      }
+    }
+    const validBy = SORT_OPTIONS.some((o) => o.key === (parsed && parsed.by)) ? parsed.by : 'added';
+    const validDir = parsed && (parsed.dir === 'asc' || parsed.dir === 'desc') ? parsed.dir : 'desc';
+    return { by: validBy, dir: validDir };
+  }
+
+  function readSortPref() {
+    try {
+      if (typeof GM_getValue === 'function') {
+        const val = GM_getValue(SORT_PREF_KEY, null);
+        if (val != null) return normalizeSortPref(val);
+      }
+    } catch (_) {
+      // Fall through
+    }
+    try {
+      return normalizeSortPref(localStorage.getItem(SORT_PREF_KEY));
+    } catch (_) {
+      return { by: 'added', dir: 'desc' };
+    }
+  }
+
+  function writeSortPref(nextPref) {
+    sortPref = normalizeSortPref(nextPref);
+    const raw = JSON.stringify(sortPref);
+    try {
+      if (typeof GM_setValue === 'function') GM_setValue(SORT_PREF_KEY, raw);
+    } catch (_) {
+      // Ignore
+    }
+    try {
+      localStorage.setItem(SORT_PREF_KEY, raw);
+    } catch (_) {
+      // Ignore
+    }
+    broadcastUpdate('setting-updated');
   }
 
   function readRawStore() {
@@ -827,6 +1121,7 @@
         v.downloadedAt || '',
         v.hasUpdate ? 1 : 0,
         v.remoteDate || 0,
+        v.downloadNum || 0,
       ].join(':'));
     return entries.join('|');
   }
@@ -953,13 +1248,18 @@
         ...extractProtonUrls(item.note || ''),
       ])).slice(0, 6);
 
+      const rawDl = String(item.download || '').trim();
+      const dlNum = Number(item.downloadNum || 0) || parseDownloadCount(rawDl);
+
       items[path] = {
         addedAt: String(item.addedAt || new Date().toISOString()),
         author: String(item.author || ''),
         changelogDate: String(item.changelogDate || ''),
         descDigest: String(item.descDigest || ''),
+        download: rawDl || formatDownloadShort('', dlNum),
         downloadedAt: String(item.downloadedAt || ''),
         downloadName: String(item.downloadName || ''),
+        downloadNum: dlNum,
         downloadType: String(item.downloadType || ''),
         downloadUrl: String(item.downloadUrl || ''),
         hasProton: Boolean(item.hasProton || protonUrls.length > 0),
@@ -968,13 +1268,14 @@
         note: String(item.note || '').slice(0, 300),
         path,
         protonUrls,
+        rawType: String(item.rawType || item.downloadType || item.type || ''),
         remoteDate: Number(item.remoteDate || 0),
         seenRemoteDate: Number(item.seenRemoteDate || item.remoteDate || 0),
         tags: normalizeTags(item.tags || []),
         title: String(item.title || path.split('/').pop() || 'Untitled'),
         type: normalizeItemType(item.type, item.downloadType, path),
         updatedAt: String(item.updatedAt || item.addedAt || new Date().toISOString()),
-        url: new URL(path, location.origin).href,
+        url: new URL(path, baseOrigin()).href,
         userTags: normalizeTags(item.userTags || []),
       };
     });
@@ -1012,7 +1313,7 @@
 
   function canonicalPath(href) {
     try {
-      const url = new URL(href, location.origin);
+      const url = new URL(href, baseOrigin());
       return url.pathname.replace(/\/$/, '');
     } catch (_) {
       return String(href || '');
@@ -1039,7 +1340,7 @@
   }
 
   /* ==========================================================================
-     2. 元数据提取（自动抓取完整简介中的 drive.proton.me 链接与更新日期）
+     2. 元数据提取（同步提取下载量、上传/更新日期与 drive.proton.me 链接）
      ========================================================================== */
 
   function detectActiveListMode() {
@@ -1092,10 +1393,24 @@
     return hasHeading || hasMediaOrAuthor;
   }
 
+  function extractTagNameFromAnchor(anchor) {
+    if (!anchor) return '';
+    try {
+      const u = new URL(anchor.getAttribute('href') || anchor.href || '', baseOrigin());
+      const q = (u.searchParams.get('q') || '').trim();
+      if (/^tag:/i.test(q)) return q.replace(/^tag:/i, '').trim();
+    } catch (_) {
+      // Fallback below
+    }
+    const first = anchor.firstChild;
+    if (first && first.nodeType === 3) return (first.nodeValue || '').trim();
+    return (anchor.textContent || '').replace(/\+!$/, '').trim();
+  }
+
   function extractDomTags(root, title, author) {
     if (!root || !root.querySelectorAll) return [];
     const tagAnchors = Array.from(root.querySelectorAll('a[href*="tag%3A"], a[href*="tag:"]'))
-      .map((a) => (a.textContent || '').trim())
+      .map(extractTagNameFromAnchor)
       .filter(Boolean);
     if (tagAnchors.length) return normalizeTags(tagAnchors);
 
@@ -1114,6 +1429,15 @@
     if (/^[\d.,kKmM]+$/.test(line)) return false;
     if (/[()[\]{}<>`"“”]/.test(line)) return false;
     return /^[\p{L}\p{N}_+#&.'-]+$/u.test(line);
+  }
+
+  function extractDomDownloadStr(root) {
+    if (!root || !root.querySelector) return '';
+    const hotBadge = root.querySelector('.rrui-badge--hot');
+    if (hotBadge) {
+      return (hotBadge.textContent || '').replace(/^🔥\s*/, '').trim();
+    }
+    return '';
   }
 
   function extractMeta(card) {
@@ -1151,15 +1475,19 @@
       : extractProtonUrls(fullDesc);
     const descDigest = shortDigest(fullDesc);
     const remoteDate = Number((shared && shared.date) || 0);
+    const dlRaw = String((shared && shared.download) || extractDomDownloadStr(card) || '');
+    const dlNum = Number((shared && shared.downloadNum) || 0) || parseDownloadCount(dlRaw);
     const now = new Date().toISOString();
 
     return {
       addedAt: now,
       author: rawAuthor,
-      changelogDate: (shared && shared.changelogDate) || '',
+      changelogDate: (shared && shared.changelogDate) || parseLatestChangelogDate(fullDesc),
       descDigest,
+      download: dlRaw,
       downloadedAt: '',
       downloadName: '',
+      downloadNum: dlNum,
       downloadType: '',
       downloadUrl: '',
       hasProton: protonUrls.length > 0,
@@ -1168,13 +1496,14 @@
       note: '',
       path,
       protonUrls,
+      rawType: String((shared && shared.type) || ''),
       remoteDate,
       seenRemoteDate: remoteDate,
       tags: normalizeTags([...(shared && shared.tags ? shared.tags : []), ...extractDomTags(card, title, rawAuthor)]),
       title,
       type: detectItemTypeForCard(path, shared),
       updatedAt: now,
-      url: new URL(path, location.origin).href,
+      url: new URL(path, baseOrigin()).href,
       userTags: [],
     };
   }
@@ -1216,15 +1545,19 @@
       : extractProtonUrls(fullDesc);
     const descDigest = shortDigest(fullDesc);
     const remoteDate = Number((shared && shared.date) || 0);
+    const dlRaw = String((shared && shared.download) || extractDomDownloadStr(container || document) || '');
+    const dlNum = Number((shared && shared.downloadNum) || 0) || parseDownloadCount(dlRaw);
     const now = new Date().toISOString();
 
     return {
       addedAt: now,
       author,
-      changelogDate: (shared && shared.changelogDate) || '',
+      changelogDate: (shared && shared.changelogDate) || parseLatestChangelogDate(fullDesc),
       descDigest,
+      download: dlRaw,
       downloadedAt: '',
       downloadName: download.name,
+      downloadNum: dlNum,
       downloadType: download.type,
       downloadUrl: download.url,
       hasProton: protonUrls.length > 0,
@@ -1233,13 +1566,14 @@
       note: '',
       path,
       protonUrls,
+      rawType: String(download.type || (shared && shared.type) || ''),
       remoteDate,
       seenRemoteDate: remoteDate,
       tags: normalizeTags([...(shared && shared.tags ? shared.tags : []), ...extractDomTags(container || document.body, title, author)]),
       title,
       type: detectDetailPageType(path, download.type, shared),
       updatedAt: now,
-      url: new URL(path, location.origin).href,
+      url: new URL(path, baseOrigin()).href,
       userTags: [],
     };
   }
@@ -1247,7 +1581,7 @@
   function findDownloadLink(root) {
     const link = root && root.querySelector ? root.querySelector('a[href*="/api/v1/download/"]') : null;
     if (!link) return { name: '', type: '', url: '' };
-    const url = new URL(link.getAttribute('href'), location.origin).href;
+    const url = new URL(link.getAttribute('href'), baseOrigin()).href;
     return {
       name: link.getAttribute('download') || '',
       type: downloadTypeFromUrl(url),
@@ -1360,10 +1694,9 @@
       heart.setAttribute('aria-pressed', String(saved));
     }
 
-    // 封面左上角角标：有更新 / 已入库 + Proton 盘标识（当未安装 UI Plus 时独立补位显示 Proton 标识）
     const imgBox = card.querySelector('div.relative') || card;
     const hasProtonHere = Boolean(liveMeta.hasProton || (savedItem && savedItem.hasProton));
-    const showStandaloneProton = hasProtonHere && !window.__RisuRealmUiPlusV22;
+    const showStandaloneProton = hasProtonHere && !(window.__RisuRealmUiPlusV22 || (pageWin && pageWin.__RisuRealmUiPlusV22));
     const showSaveState = Boolean(savedItem && (savedItem.hasUpdate || savedItem.downloadedAt));
 
     let cornerWrap = imgBox.querySelector('.rrw-card-corner-badges');
@@ -1403,6 +1736,7 @@
       : current.type;
     const detectedNewDate = meta.remoteDate > 0 && current.seenRemoteDate > 0 && meta.remoteDate > current.seenRemoteDate;
     const seedDate = meta.remoteDate > 0 && !current.seenRemoteDate;
+    const newDl = meta.downloadNum > 0 && meta.downloadNum !== current.downloadNum;
 
     const needsUpdate = mergedTags.join('\n') !== itemTags(current).join('\n')
       || mergedProton.join('\n') !== (current.protonUrls || []).join('\n')
@@ -1410,6 +1744,8 @@
       || (!current.author && meta.author)
       || (!current.downloadUrl && meta.downloadUrl)
       || (!current.changelogDate && meta.changelogDate)
+      || (!current.rawType && meta.rawType)
+      || newDl
       || (nextType !== current.type)
       || (detectedNewDate && (!current.hasUpdate || current.remoteDate !== meta.remoteDate))
       || seedDate;
@@ -1425,23 +1761,28 @@
         ? meta.type
         : latestItem.type;
       const isNewer = meta.remoteDate > 0 && latestItem.seenRemoteDate > 0 && meta.remoteDate > latestItem.seenRemoteDate;
+      const bestDlNum = Math.max(latestItem.downloadNum || 0, meta.downloadNum || 0);
+      const bestDlStr = meta.download || latestItem.download || formatDownloadShort('', bestDlNum);
 
       items[meta.path] = {
         ...latestItem,
         author: latestItem.author || meta.author,
         changelogDate: meta.changelogDate || latestItem.changelogDate || '',
         descDigest: meta.descDigest || latestItem.descDigest,
+        download: bestDlStr,
         downloadName: latestItem.downloadName || meta.downloadName,
+        downloadNum: bestDlNum,
         downloadType: latestItem.downloadType || meta.downloadType,
         downloadUrl: latestItem.downloadUrl || meta.downloadUrl,
         hasProton: freshProton.length > 0,
         hasUpdate: latestItem.hasUpdate || isNewer,
         image: latestItem.image || meta.image,
         protonUrls: freshProton,
+        rawType: meta.rawType || latestItem.rawType || '',
         remoteDate: Math.max(latestItem.remoteDate || 0, meta.remoteDate || 0),
         seenRemoteDate: latestItem.seenRemoteDate || meta.remoteDate || 0,
         tags: freshTags,
-        title: latestItem.title || meta.title,
+        title: (latestItem.title && latestItem.title !== idFromPath(meta.path)) ? latestItem.title : (meta.title || latestItem.title),
         type: freshType,
         updatedAt: new Date().toISOString(),
         url: latestItem.url || meta.url,
@@ -1549,8 +1890,33 @@
   }
 
   /* ==========================================================================
-     4. 一键追更检测（同时补扫历史收藏项中的 drive.proton.me 链接与上传日期）
+     4. 防封号礼貌队列控制、一键追更/外链/下载量同步
      ========================================================================== */
+
+  function sleepWithAbort(ms, signal) {
+    return new Promise((resolve) => {
+      if (!ms || ms <= 0 || (signal && signal.aborted)) {
+        resolve();
+        return;
+      }
+      let timer = null;
+      const onAbort = () => {
+        if (timer) clearTimeout(timer);
+        resolve();
+      };
+      timer = setTimeout(() => {
+        if (signal) signal.removeEventListener('abort', onAbort);
+        resolve();
+      }, ms);
+      if (signal) signal.addEventListener('abort', onAbort, { once: true });
+    });
+  }
+
+  function stopActiveBatchTask() {
+    if (activeTaskAbort) {
+      activeTaskAbort.abort();
+    }
+  }
 
   function unflattenSvelteTable(table, idx = 0, memo = new Map()) {
     if (!Array.isArray(table) || idx < 0 || idx >= table.length) return null;
@@ -1572,7 +1938,7 @@
   }
 
   async function checkAllWishlistUpdates() {
-    if (checkingUpdates) return;
+    if (checkingUpdates || isDownloading) return;
     syncFromStorageIfChanged();
     const allItems = Object.values(state.items);
     if (!allItems.length) {
@@ -1581,21 +1947,38 @@
       return;
     }
 
+    const abortCtrl = new AbortController();
+    activeTaskAbort = abortCtrl;
     checkingUpdates = true;
     let updatedFound = 0;
     let protonFound = 0;
     const patches = new Map();
 
     for (let i = 0; i < allItems.length; i += 1) {
+      if (abortCtrl.signal.aborted) break;
       const item = allItems[i];
       const id = idFromPath(item.path);
       if (!id) continue;
 
-      statusText = `正在检查追更与 Proton 外链 (${i + 1}/${allItems.length}): ${item.title || id}`;
+      if (i > 0) {
+        const gap = UPDATE_CHECK_DELAY_MIN_MS + Math.floor(Math.random() * UPDATE_CHECK_JITTER_MS);
+        await sleepWithAbort(gap, abortCtrl.signal);
+        if (abortCtrl.signal.aborted) break;
+      }
+
+      statusText = `正在串行检查追更/下载量/Proton 外链 (${i + 1}/${allItems.length}): ${item.title || id}`;
       renderPanelBody();
 
       try {
-        const resp = await fetch(`/character/${id}/__data.json`);
+        const resp = await fetch(`/character/${id}/__data.json`, { signal: abortCtrl.signal });
+        if (resp.status === 429 || resp.status === 503) {
+          const retrySec = Math.min(30, Math.max(5, Number(resp.headers.get('Retry-After')) || 8));
+          statusText = `⚠️ 触发访问频率限制 (${resp.status})，暂停 ${retrySec} 秒后继续...`;
+          renderPanelBody();
+          await sleepWithAbort(retrySec * 1000, abortCtrl.signal);
+          i -= 1;
+          continue;
+        }
         if (!resp.ok) continue;
         const json = await resp.json();
         const dataNode = Array.isArray(json.nodes) && json.nodes.find((n) => n && n.type === 'data' && Array.isArray(n.data));
@@ -1606,8 +1989,12 @@
         const remoteDate = Number(card.date || 0);
         const fullDesc = String(card.desc || '');
         const newDigest = shortDigest(fullDesc);
+        const changelogDate = parseLatestChangelogDate(fullDesc) || item.changelogDate || '';
         const protonUrls = Array.from(new Set([...(item.protonUrls || []), ...extractProtonUrls(fullDesc)])).slice(0, 6);
         if (protonUrls.length) protonFound += 1;
+
+        const dlRaw = String(card.download ?? item.download ?? '');
+        const dlNum = parseDownloadCount(dlRaw) || item.downloadNum || 0;
 
         const baselineDate = item.seenRemoteDate || item.remoteDate || 0;
         const dateIncreased = baselineDate > 0 && remoteDate > baselineDate;
@@ -1617,23 +2004,30 @@
 
         patches.set(item.path, {
           author: card.authorname || item.author,
+          changelogDate,
           descDigest: newDigest || item.descDigest,
+          download: dlRaw,
+          downloadNum: dlNum,
           hasProton: protonUrls.length > 0,
           hasUpdate: isUpdated,
           image: card.img ? `https://sv.risuai.xyz/resource/${card.img}` : item.image,
           protonUrls,
+          rawType: String(card.type || item.rawType || ''),
           remoteDate: remoteDate || item.remoteDate,
           seenRemoteDate: baselineDate || remoteDate,
           tags: normalizeTags([...(item.tags || []), ...(Array.isArray(card.tags) ? card.tags : [])]),
           title: card.name || item.title,
           type: normalizeItemType(card.type || item.type, item.downloadType, item.path),
         });
-      } catch (_) {
-        // Ignore single network failure
+      } catch (err) {
+        if (abortCtrl.signal.aborted || (err && err.name === 'AbortError')) break;
       }
     }
 
+    const wasAborted = abortCtrl.signal.aborted;
     checkingUpdates = false;
+    activeTaskAbort = null;
+
     if (patches.size) {
       await mutateStore((items) => {
         patches.forEach((patch, path) => {
@@ -1648,12 +2042,14 @@
       });
     }
 
-    statusText = `检查完毕：发现 ${updatedFound} 个项目有更新，共识别出 ${protonFound} 个含 Proton 盘链接项目。`;
+    statusText = wasAborted
+      ? `已手动停止检查：已同步前 ${patches.size} 个项目的元数据。`
+      : `检查完毕：已同步下载量与日期，发现 ${updatedFound} 个有更新，${protonFound} 个含 Proton 盘链接。`;
     renderPanelBody();
   }
 
   /* ==========================================================================
-     5. 零依赖纯前端流式 ZIP 打包器
+     5. 零爆内存流式 CRC32 + Blob 引用式 Store-ZIP 分卷构建器（完美兼容数百 MB 大体积 CharX）
      ========================================================================== */
 
   const CRC32_TABLE = (() => {
@@ -1668,15 +2064,49 @@
     return table;
   })();
 
-  function crc32(bytes) {
-    let crc = 0xFFFFFFFF;
-    for (let i = 0; i < bytes.length; i += 1) {
-      crc = CRC32_TABLE[(crc ^ bytes[i]) & 0xFF] ^ (crc >>> 8);
+  function updateCrc32Chunk(crcInit, chunk) {
+    let crc = crcInit;
+    for (let i = 0; i < chunk.length; i += 1) {
+      crc = CRC32_TABLE[(crc ^ chunk[i]) & 0xFF] ^ (crc >>> 8);
     }
+    return crc;
+  }
+
+  /**
+   * 使用 ReadableStream 分块流式计算大 Blob 的 CRC32（内存中每次仅驻留 ~64KB 分块，绝不把几百 MB 的 CharX 读成 ArrayBuffer 撑爆 V8 堆）
+   */
+  async function computeBlobCrc32Stream(blob, signal) {
+    let crc = 0xFFFFFFFF;
+    if (blob && typeof blob.stream === 'function') {
+      const reader = blob.stream().getReader();
+      try {
+        for (;;) {
+          if (signal && signal.aborted) {
+            await reader.cancel();
+            throw new DOMException('Aborted', 'AbortError');
+          }
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value && value.byteLength) {
+            crc = updateCrc32Chunk(crc, value);
+          }
+        }
+      } finally {
+        reader.releaseLock();
+      }
+      return (crc ^ 0xFFFFFFFF) >>> 0;
+    }
+
+    const buf = new Uint8Array(await blob.arrayBuffer());
+    crc = updateCrc32Chunk(crc, buf);
     return (crc ^ 0xFFFFFFFF) >>> 0;
   }
 
-  function buildStoreZipBlob(files) {
+  /**
+   * 直接将底层磁盘托管的 Blob 引用与微型头部拼装为 ZIP Blob，避免大字节拷贝
+   * entries: Array<{ name: string, blob: Blob, crc: number }>
+   */
+  function buildStoreZipFromBlobs(entries) {
     const encoder = new TextEncoder();
     const localParts = [];
     const centralParts = [];
@@ -1686,10 +2116,10 @@
     const dosTime = ((now.getHours() & 0x1F) << 11) | ((now.getMinutes() & 0x3F) << 5) | ((now.getSeconds() >> 1) & 0x1F);
     const dosDate = (((Math.max(1980, now.getFullYear()) - 1980) & 0x7F) << 9) | (((now.getMonth() + 1) & 0x0F) << 5) | (now.getDate() & 0x1F);
 
-    files.forEach((file) => {
-      const nameBytes = encoder.encode(file.name);
-      const data = file.bytes;
-      const sum = crc32(data);
+    entries.forEach((entry) => {
+      const nameBytes = encoder.encode(entry.name);
+      const size = entry.blob.size >>> 0;
+      const sum = entry.crc >>> 0;
 
       const localHeader = new Uint8Array(30 + nameBytes.length);
       const lv = new DataView(localHeader.buffer);
@@ -1700,8 +2130,8 @@
       lv.setUint16(10, dosTime, true);
       lv.setUint16(12, dosDate, true);
       lv.setUint32(14, sum, true);
-      lv.setUint32(18, data.length, true);
-      lv.setUint32(22, data.length, true);
+      lv.setUint32(18, size, true);
+      lv.setUint32(22, size, true);
       lv.setUint16(26, nameBytes.length, true);
       lv.setUint16(28, 0, true);
       localHeader.set(nameBytes, 30);
@@ -1716,20 +2146,20 @@
       cv.setUint16(12, dosTime, true);
       cv.setUint16(14, dosDate, true);
       cv.setUint32(16, sum, true);
-      cv.setUint32(20, data.length, true);
-      cv.setUint32(24, data.length, true);
+      cv.setUint32(20, size, true);
+      cv.setUint32(24, size, true);
       cv.setUint16(28, nameBytes.length, true);
       cv.setUint16(30, 0, true);
       cv.setUint16(32, 0, true);
       cv.setUint16(34, 0, true);
       cv.setUint16(36, 0, true);
       cv.setUint32(38, 0, true);
-      cv.setUint32(42, offset, true);
+      cv.setUint32(42, offset >>> 0, true);
       centralHeader.set(nameBytes, 46);
 
-      localParts.push(localHeader, data);
+      localParts.push(localHeader, entry.blob);
       centralParts.push(centralHeader);
-      offset += localHeader.length + data.length;
+      offset += localHeader.length + size;
     });
 
     const centralSize = centralParts.reduce((acc, p) => acc + p.length, 0);
@@ -1738,18 +2168,83 @@
     ev.setUint32(0, 0x06054B50, true);
     ev.setUint16(4, 0, true);
     ev.setUint16(6, 0, true);
-    ev.setUint16(8, files.length, true);
-    ev.setUint16(10, files.length, true);
-    ev.setUint32(12, centralSize, true);
-    ev.setUint32(16, offset, true);
+    ev.setUint16(8, entries.length, true);
+    ev.setUint16(10, entries.length, true);
+    ev.setUint32(12, centralSize >>> 0, true);
+    ev.setUint32(16, offset >>> 0, true);
     ev.setUint16(20, 0, true);
 
     return new Blob([...localParts, ...centralParts, eocd], { type: 'application/zip' });
   }
 
   /* ==========================================================================
-     6. 底部工具栏与原生 <dialog> 心愿单面板 (含 Proton 盘专属分类与直达链接)
+     6. 多维排序引擎、底部工具栏与原生 <dialog> 心愿单面板
      ========================================================================== */
+
+  function compareNaturalText(a, b) {
+    const sa = String(a || '').trim();
+    const sb = String(b || '').trim();
+    if (NATURAL_COLLATOR) return NATURAL_COLLATOR.compare(sa, sb);
+    return sa.localeCompare(sb);
+  }
+
+  function effectiveItemDateScore(item) {
+    const logYmd = (item && item.changelogDate) || '';
+    const logMin = /^\d{4}-\d{2}-\d{2}$/.test(logYmd)
+      ? Math.floor(Date.parse(`${logYmd}T00:00:00Z`) / 60000)
+      : 0;
+    const upMin = Number((item && item.remoteDate) || 0);
+    if (logMin || upMin) return Math.max(logMin, upMin);
+    const addedMs = Date.parse((item && item.addedAt) || '');
+    return Number.isFinite(addedMs) ? Math.floor(addedMs / 60000) : 0;
+  }
+
+  function sortWishlistItems(items) {
+    const { by, dir } = sortPref;
+    const sign = dir === 'asc' ? 1 : -1;
+
+    return [...items].sort((a, b) => {
+      if (by === 'downloads') {
+        const diff = ((a.downloadNum || 0) - (b.downloadNum || 0)) * sign;
+        if (diff !== 0) return diff;
+        return compareNaturalText(a.title, b.title);
+      }
+
+      if (by === 'author') {
+        const aEmpty = !String(a.author || '').trim();
+        const bEmpty = !String(b.author || '').trim();
+        // 无论正序还是逆序，无作者项统一归在最末尾，不遮挡正常作者分组
+        if (aEmpty !== bEmpty) return aEmpty ? 1 : -1;
+        const authorCmp = compareNaturalText(a.author, b.author) * sign;
+        if (authorCmp !== 0) return authorCmp;
+        // 同一作者内部按上传时间从新到旧、再按标题归组
+        const dateDiff = effectiveItemDateScore(b) - effectiveItemDateScore(a);
+        if (dateDiff !== 0) return dateDiff;
+        return compareNaturalText(a.title, b.title);
+      }
+
+      if (by === 'title') {
+        const titleCmp = compareNaturalText(a.title, b.title) * sign;
+        if (titleCmp !== 0) return titleCmp;
+        return compareNaturalText(a.author, b.author);
+      }
+
+      if (by === 'date') {
+        const diff = (effectiveItemDateScore(a) - effectiveItemDateScore(b)) * sign;
+        if (diff !== 0) return diff;
+        return compareNaturalText(a.title, b.title);
+      }
+
+      // 默认 added（收藏时间）：逆序时自动将有更新项目置顶提醒
+      if (dir === 'desc') {
+        const updDiff = Number(Boolean(b.hasUpdate)) - Number(Boolean(a.hasUpdate));
+        if (updDiff !== 0) return updDiff;
+      }
+      const addedCmp = String(a.addedAt || '').localeCompare(String(b.addedAt || '')) * sign;
+      if (addedCmp !== 0) return addedCmp;
+      return compareNaturalText(a.title, b.title);
+    });
+  }
 
   function renderToolbar() {
     if (toolbar) return;
@@ -1820,7 +2315,6 @@
 
     dialog.addEventListener('close', () => {
       dialog.returnValue = '';
-      statusText = '';
       editingNotePath = '';
     });
 
@@ -1870,17 +2364,22 @@
     return Boolean(item && (item.hasProton || (Array.isArray(item.protonUrls) && item.protonUrls.length > 0)));
   }
 
+  function getExportScopeItems(sortedAllItems, sortedActiveItems) {
+    if (selectedPaths.size > 0) {
+      return sortedAllItems.filter((item) => selectedPaths.has(item.path));
+    }
+    return sortedActiveItems.length ? sortedActiveItems : sortedAllItems;
+  }
+
   function renderPanelBody() {
     if (!dialog || !dialogContent) return;
 
-    const allItems = Object.values(state.items)
-      .sort((a, b) => Number(Boolean(b.hasUpdate)) - Number(Boolean(a.hasUpdate))
-        || String(b.addedAt || '').localeCompare(String(a.addedAt || '')));
-    const characterItems = allItems.filter((item) => wishlistGroupKey(item) === 'character');
-    const presetItems = allItems.filter((item) => wishlistGroupKey(item) === 'preset');
-    const moduleItems = allItems.filter((item) => wishlistGroupKey(item) === 'module');
-    const protonItems = allItems.filter(itemHasProton);
-    const updatedItems = allItems.filter((item) => Boolean(item.hasUpdate));
+    const sortedAllItems = sortWishlistItems(Object.values(state.items));
+    const characterItems = sortedAllItems.filter((item) => wishlistGroupKey(item) === 'character');
+    const presetItems = sortedAllItems.filter((item) => wishlistGroupKey(item) === 'preset');
+    const moduleItems = sortedAllItems.filter((item) => wishlistGroupKey(item) === 'module');
+    const protonItems = sortedAllItems.filter(itemHasProton);
+    const updatedItems = sortedAllItems.filter((item) => Boolean(item.hasUpdate));
 
     const tabItems = panelFilter === 'character'
       ? characterItems
@@ -1892,72 +2391,86 @@
             ? protonItems
             : panelFilter === 'updated'
               ? updatedItems
-              : allItems;
+              : sortedAllItems;
 
     const activeItems = tabItems.filter((item) => matchesTagFilter(item) && matchesSearchQuery(item));
-    const selectedCount = getSelectedItems().length;
+    const selectedCount = Array.from(selectedPaths).filter((p) => Boolean(state.items[p])).length;
+    const taskRunning = checkingUpdates || isDownloading;
 
     const titleNode = dialog.querySelector('#rrw-dialog-title');
-    if (titleNode) titleNode.textContent = `心愿单 (${allItems.length})`;
+    if (titleNode) titleNode.textContent = `心愿单 (${sortedAllItems.length})`;
 
     const actions = dialog.querySelector('.rrw-panel-actions');
     if (actions) {
       actions.innerHTML = '';
 
-      const checkUpdBtn = actionBtn(checkingUpdates ? '检查中...' : '🔄 检查更新/外链', checkAllWishlistUpdates);
-      checkUpdBtn.disabled = checkingUpdates;
-      checkUpdBtn.title = '批量检查收藏卡片是否有新版本，并自动补扫历史收藏里的 drive.proton.me 链接';
+      if (taskRunning) {
+        const stopBtn = actionBtn('⏹ 停止任务(保留已下)', stopActiveBatchTask);
+        stopBtn.className = 'rrw-btn-stop';
+        stopBtn.title = '立即中止后续请求；若正在打包 ZIP，已拉取完成的文件仍会自动打包保存';
+        actions.append(stopBtn);
+      }
 
-      const zipDownloadBtn = actionBtn('📦 打包ZIP', () => downloadSelectedAsZip());
-      zipDownloadBtn.title = '将所选卡片打包为单个 .zip 文件一次性保存（附带含 Proton 链接的 manifest.json）';
+      const checkUpdBtn = actionBtn(checkingUpdates ? '检查中...' : '🔄 同步更新/下载量', checkAllWishlistUpdates);
+      checkUpdBtn.disabled = taskRunning;
+      checkUpdBtn.title = '串行礼貌间隔检查收藏卡是否有新版，并一键补全历史收藏卡的下载量、上传日期与 Proton 外链';
 
-      const downloadSelectedButton = actionBtn('⬇ 逐个下载', downloadSelectedItems);
+      const zipDownloadBtn = actionBtn('📦 打包ZIP', () => downloadSelectedAsZip(sortedAllItems));
+      zipDownloadBtn.disabled = taskRunning;
+      zipDownloadBtn.title = '防封号串行限速拉取（1.5~2.5s 随机间隔），流式零爆内存打包 ZIP（超 450MB 自动分卷、超大单卡自动独立直存）';
 
-      const nonCommercialButton = actionBtn(`非商业:${nonCommercialDownload ? '开' : '关'}`, () => {
-        nonCommercialDownload = !nonCommercialDownload;
-        writeBool(NON_COMMERCIAL_KEY, nonCommercialDownload);
+      const downloadSelectedButton = actionBtn('⬇ 逐个下载', () => downloadSelectedItems(sortedAllItems));
+      downloadSelectedButton.disabled = taskRunning;
+      downloadSelectedButton.title = '防封号串行限速逐个保存所选卡片';
+
+      const exportLinksBtn = actionBtn(
+        selectedCount ? `📄 日期+标题+网址(${selectedCount})` : '📄 日期+标题+网址',
+        () => exportDateTitleUrlTxt(getExportScopeItems(sortedAllItems, activeItems))
+      );
+      exportLinksBtn.className = 'rrw-btn-accent';
+      exportLinksBtn.title = '按当前排序一键导出“日期 | 标题 | 网址”纯文本清单 (.txt)，若有勾选则仅导出勾选项';
+
+      const exportJsonBtn = actionBtn(
+        selectedCount ? `📤 导出JSON(${selectedCount})` : '📤 导出JSON',
+        () => {
+          if (selectedCount) exportWishlist(sortedAllItems.filter((it) => selectedPaths.has(it.path)), 'risurealm-wishlist-selected');
+          else exportWishlist(sortedAllItems, 'risurealm-wishlist');
+        }
+      );
+      exportJsonBtn.title = '导出完整心愿单 JSON 备份（含私人备注、标签、Proton 外链、下载量与追更记录）';
+
+      const ioDrawerBtn = actionBtn('⇄ 导入/更多', () => {
+        ioDrawerOpen = !ioDrawerOpen;
         renderPanelBody();
       });
-      nonCommercialButton.title = '开启后 API 下载会附加 non_commercial=true';
-      nonCommercialButton.setAttribute('aria-pressed', String(nonCommercialDownload));
+      ioDrawerBtn.setAttribute('aria-pressed', String(ioDrawerOpen));
+      ioDrawerBtn.title = '打开多格式导入（JSON / TXT清单 / 粘贴网址）与复制/CSV/Markdown 导出面板';
 
-      const importButton = actionBtn('导入', importWishlist);
-      const exportButton = actionBtn(selectedCount ? `导出(${selectedCount})` : '导出JSON', () => {
-        if (selectedCount) exportSelectedWishlist();
-        else exportWishlist(allItems, 'risurealm-wishlist');
-      });
-
-      const clearButton = actionBtn('清空', () => {
-        if (!allItems.length) return;
-        if (confirm('确定清空 RisuRealm 心愿单吗？（所有打开的标签页会同步清空）')) {
-          selectedPaths.clear();
-          selectedTags.clear();
-          mutateStore((items) => {
-            Object.keys(items).forEach((k) => delete items[k]);
-            return true;
-          });
-        }
-      });
       const closeButton = actionBtn('关闭', closePanel);
 
-      actions.append(checkUpdBtn, zipDownloadBtn, downloadSelectedButton, nonCommercialButton, importButton, exportButton, clearButton, closeButton);
+      actions.append(checkUpdBtn, zipDownloadBtn, downloadSelectedButton, exportLinksBtn, exportJsonBtn, ioDrawerBtn, closeButton);
     }
 
     const searchRow = dialog.querySelector('.rrw-search-row');
-    if (searchRow) searchRow.hidden = allItems.length === 0;
+    if (searchRow) searchRow.hidden = sortedAllItems.length === 0;
 
     dialogContent.innerHTML = '';
 
-    if (!allItems.length) {
+    if (ioDrawerOpen) {
+      dialogContent.append(createIoDrawer(sortedAllItems, activeItems, selectedCount));
+    }
+
+    if (!sortedAllItems.length) {
       const empty = document.createElement('div');
       empty.className = 'rrw-empty';
-      empty.textContent = '还没有加入心愿单的角色卡、预设或模块。点击卡片右上角的 ♡ 即可跨页面同步收藏。';
+      empty.textContent = '还没有加入心愿单的角色卡、预设或模块。点击卡片右上角的 ♡ 收藏，或点上方“⇄ 导入/更多”从文件/网址清单导入。';
       dialogContent.append(empty);
+      if (statusText) appendStatusNode();
       return;
     }
 
     dialogContent.append(createFilterBar(
-      allItems,
+      sortedAllItems,
       characterItems,
       presetItems,
       moduleItems,
@@ -1972,7 +2485,7 @@
       const empty = document.createElement('div');
       empty.className = 'rrw-empty';
       empty.textContent = panelFilter === 'proton'
-        ? '当前还没有识别到含 drive.proton.me 链接的收藏卡（如果是旧版收藏的卡，可点上方“🔄 检查更新/外链”一键补扫）。'
+        ? '当前还没有识别到含 drive.proton.me 链接的收藏卡（如果是旧版收藏的卡，可点上方“🔄 同步更新/下载量”一键补扫）。'
         : (searchQuery.trim() || selectedTags.size)
           ? '没有符合当前搜索或 Tag 筛选条件的项目。'
           : '该分类下暂无项目。';
@@ -1984,14 +2497,141 @@
       dialogContent.append(list);
     }
 
-    if (statusText) {
-      const statusNode = document.createElement('div');
-      statusNode.className = 'rrw-status';
-      statusNode.setAttribute('role', 'status');
-      statusNode.setAttribute('aria-live', 'polite');
-      statusNode.textContent = statusText;
-      dialogContent.append(statusNode);
-    }
+    if (statusText) appendStatusNode();
+  }
+
+  function appendStatusNode() {
+    const statusNode = document.createElement('div');
+    statusNode.className = 'rrw-status';
+    statusNode.setAttribute('role', 'status');
+    statusNode.setAttribute('aria-live', 'polite');
+    statusNode.textContent = statusText;
+    dialogContent.append(statusNode);
+  }
+
+  function createIoDrawer(sortedAllItems, activeItems, selectedCount) {
+    const drawer = document.createElement('section');
+    drawer.className = 'rrw-io-drawer';
+    drawer.setAttribute('aria-label', '导入导出与设置中心');
+
+    const scopeItems = getExportScopeItems(sortedAllItems, activeItems);
+    const scopeHint = selectedCount > 0 ? `已勾选 ${selectedCount} 项` : `当前列表 ${scopeItems.length} 项`;
+
+    // 1. 导出增强区
+    const expSec = document.createElement('div');
+    expSec.className = 'rrw-io-section';
+    const expLbl = document.createElement('div');
+    expLbl.className = 'rrw-io-label';
+    expLbl.textContent = `📤 更多导出格式（范围：${scopeHint}，按当前排序输出）`;
+    const expRow = document.createElement('div');
+    expRow.className = 'rrw-io-row';
+
+    const copyTxtBtn = actionBtn('📋 复制“日期+标题+网址”', async () => {
+      if (!scopeItems.length) {
+        statusText = '暂无可复制的项目。';
+        renderPanelBody();
+        return;
+      }
+      const text = buildDateTitleUrlLines(scopeItems);
+      try {
+        await navigator.clipboard.writeText(text);
+        statusText = `已复制 ${scopeItems.length} 条“日期 | 标题 | 网址”到剪贴板！`;
+      } catch (_) {
+        statusText = '浏览器限制剪贴板写入，已直接为您触发 .txt 文件下载。';
+        exportDateTitleUrlTxt(scopeItems);
+      }
+      renderPanelBody();
+    });
+
+    const mdBtn = actionBtn('📝 导出 Markdown (.md)', () => exportMarkdownList(scopeItems));
+    const csvBtn = actionBtn('📊 导出 Excel 表格 (.csv)', () => exportCsvTable(scopeItems));
+
+    expRow.append(copyTxtBtn, mdBtn, csvBtn);
+    expSec.append(expLbl, expRow);
+
+    // 2. 智能多格式导入区（支持 .json / .txt 日期+标题+网址 / .md / .csv 文件多选 + 粘贴导入）
+    const impSec = document.createElement('div');
+    impSec.className = 'rrw-io-section';
+    const impLbl = document.createElement('div');
+    impLbl.className = 'rrw-io-label';
+    impLbl.textContent = '📥 智能导入（兼容心愿单 JSON / “日期+标题+网址” TXT / Markdown / 纯网址列表）';
+
+    const modeRow = document.createElement('div');
+    modeRow.className = 'rrw-io-row';
+
+    const mergeModeBtn = actionBtn('模式：增量合并（推荐）', () => {
+      importMergeMode = 'merge';
+      renderPanelBody();
+    });
+    mergeModeBtn.setAttribute('aria-pressed', String(importMergeMode === 'merge'));
+
+    const replaceModeBtn = actionBtn('模式：覆盖替换', () => {
+      importMergeMode = 'replace';
+      renderPanelBody();
+    });
+    replaceModeBtn.setAttribute('aria-pressed', String(importMergeMode === 'replace'));
+
+    const pickFileBtn = actionBtn('📂 选择文件导入 (.json/.txt/.md/.csv)', () => triggerMultiFormatFileImport());
+    pickFileBtn.className = 'rrw-btn-accent';
+
+    modeRow.append(mergeModeBtn, replaceModeBtn, pickFileBtn);
+
+    const pasteBox = document.createElement('textarea');
+    pasteBox.className = 'rrw-io-textarea';
+    pasteBox.placeholder = '也可直接在此粘贴“2026-12-08 | 标题 | https://realm.risuai.net/character/...”清单、多行角色卡网址或 JSON 内容...';
+    pasteBox.value = pasteImportDraft;
+    pasteBox.addEventListener('input', () => {
+      pasteImportDraft = pasteBox.value;
+    });
+
+    const pasteActions = document.createElement('div');
+    pasteActions.className = 'rrw-io-row';
+    const applyPasteBtn = actionBtn('✨ 解析并导入上方文本', async () => {
+      if (!pasteImportDraft.trim()) {
+        statusText = '请先粘贴要导入的内容或点击“选择文件导入”。';
+        renderPanelBody();
+        return;
+      }
+      await applyFlexibleImportTexts([pasteImportDraft], '粘贴文本');
+      pasteImportDraft = '';
+      renderPanelBody();
+    });
+    applyPasteBtn.className = 'rrw-btn-accent';
+
+    const hint = document.createElement('span');
+    hint.className = 'rrw-io-hint';
+    hint.textContent = '提示：从网址/TXT导入后，点一次顶栏“🔄 同步更新/下载量”即可自动补齐封面、作者、下载量与 Proton 外链。';
+    pasteActions.append(applyPasteBtn, hint);
+
+    impSec.append(impLbl, modeRow, pasteBox, pasteActions);
+
+    // 3. 下载协议与危险操作区
+    const cfgSec = document.createElement('div');
+    cfgSec.className = 'rrw-io-row';
+
+    const nonCommercialButton = actionBtn(`非商业协议下载: ${nonCommercialDownload ? '开' : '关'}`, () => {
+      nonCommercialDownload = !nonCommercialDownload;
+      writeBool(NON_COMMERCIAL_KEY, nonCommercialDownload);
+      renderPanelBody();
+    });
+    nonCommercialButton.setAttribute('aria-pressed', String(nonCommercialDownload));
+    nonCommercialButton.title = '开启后下载 API 会附带 non_commercial=true';
+
+    const clearButton = actionBtn('🗑️ 清空整个心愿单', () => {
+      if (!sortedAllItems.length) return;
+      if (confirm(`确定清空全部 ${sortedAllItems.length} 条心愿单记录吗？（建议先点导出备份，所有打开标签页将同步清空）`)) {
+        selectedPaths.clear();
+        selectedTags.clear();
+        mutateStore((items) => {
+          Object.keys(items).forEach((k) => delete items[k]);
+          return true;
+        });
+      }
+    });
+
+    cfgSec.append(nonCommercialButton, clearButton);
+    drawer.append(expSec, impSec, cfgSec);
+    return drawer;
   }
 
   function actionBtn(text, onClick) {
@@ -2030,6 +2670,34 @@
     }
     bar.append(tabs);
 
+    // 多维排序栏（点击当前激活项自动翻转 ↑ / ↓ 正逆序）
+    const sortBar = document.createElement('div');
+    sortBar.className = 'rrw-sortbar';
+    const sortLbl = document.createElement('span');
+    sortLbl.className = 'rrw-bar-label';
+    sortLbl.textContent = '排序:';
+    sortBar.append(sortLbl);
+
+    SORT_OPTIONS.forEach((opt) => {
+      const active = sortPref.by === opt.key;
+      const arrow = active ? (sortPref.dir === 'asc' ? ' ↑' : ' ↓') : '';
+      const pill = actionBtn(`${opt.label}${arrow}`, () => {
+        const nextDir = active
+          ? (sortPref.dir === 'desc' ? 'asc' : 'desc')
+          : opt.defaultDir;
+        writeSortPref({ by: opt.key, dir: nextDir });
+        if (opt.key === 'downloads' && allItems.some((it) => !it.downloadNum)) {
+          statusText = '提示：部分早期收藏卡尚未记录下载量，点击上方“🔄 同步更新/下载量”即可一键补齐。';
+        }
+        renderPanelBody();
+      });
+      pill.className = 'rrw-sort-pill';
+      pill.setAttribute('aria-pressed', String(active));
+      pill.title = active ? '再次点击切换正序/逆序' : `按${opt.label}排序`;
+      sortBar.append(pill);
+    });
+    bar.append(sortBar);
+
     const selectBar = document.createElement('div');
     selectBar.className = 'rrw-selectbar';
 
@@ -2057,7 +2725,7 @@
 
     const count = document.createElement('span');
     count.className = 'rrw-selected-count';
-    count.textContent = `已选 ${selectedCount}`;
+    count.textContent = `显示 ${activeItems.length} · 已选 ${selectedCount}`;
 
     selectBar.append(selectAllButton, clearSelectedButton, tagToggleButton, count);
     bar.append(selectBar);
@@ -2116,7 +2784,7 @@
         if (!tags.has(key)) tags.set(key, tag);
       });
     });
-    return Array.from(tags.values()).sort((a, b) => a.localeCompare(b));
+    return Array.from(tags.values()).sort(compareNaturalText);
   }
 
   function matchesTagFilter(item) {
@@ -2143,10 +2811,6 @@
 
   function itemTags(item) {
     return normalizeTags(item && item.tags);
-  }
-
-  function getSelectedItems() {
-    return Object.values(state.items).filter((item) => selectedPaths.has(item.path));
   }
 
   function wishlistGroupKey(item) {
@@ -2204,7 +2868,7 @@
 
     const link = document.createElement('a');
     link.className = 'rrw-item-link';
-    link.href = item.url || new URL(item.path, location.origin).href;
+    link.href = item.url || new URL(item.path, baseOrigin()).href;
 
     const titleRow = document.createElement('div');
     titleRow.className = 'rrw-item-title-row';
@@ -2244,16 +2908,18 @@
     meta.className = 'rrw-item-meta';
     const typeBadge = wishlistGroupLabel(item);
     const upDateStr = formatUploadDateShort(item.remoteDate);
+    const dlLabel = formatDownloadShort(item.download, item.downloadNum);
     const metaParts = [typeBadge];
     if (item.author) metaParts.push(`By ${item.author}`);
+    if (dlLabel) metaParts.push(`🔥 ${dlLabel}`);
     if (upDateStr) metaParts.push(`📅 ${upDateStr}`);
+    else if (item.addedAt) metaParts.push(`收藏:${item.addedAt.slice(0, 10)}`);
     if (item.changelogDate && item.changelogDate !== upDateStr) metaParts.push(`📝 更:${item.changelogDate}`);
     meta.textContent = metaParts.join(' · ');
 
     link.append(titleRow, meta);
     mainCol.append(link);
 
-    // 直接在心愿单行内渲染可一键新标签打开的 Proton Drive 胶囊链接
     if (Array.isArray(item.protonUrls) && item.protonUrls.length > 0) {
       const pRow = document.createElement('div');
       pRow.className = 'rrw-proton-links-row';
@@ -2424,18 +3090,116 @@
   }
 
   /* ==========================================================================
-     7. 导入、导出、逐个下载与单文件 ZIP 打包下载
+     7. 多格式导出（含一键“日期+标题+网址”TXT / JSON / Markdown / CSV）与全格式导入
      ========================================================================== */
+
+  function sanitizeOneLine(str) {
+    return String(str || '').replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
+  }
+
+  function buildDateTitleUrlLines(items) {
+    return items
+      .map((item) => {
+        const dateStr = resolveItemDisplayDate(item);
+        const titleStr = sanitizeOneLine(item.title || idFromPath(item.path) || 'Untitled').replace(/\|/g, '｜');
+        const urlStr = item.url || new URL(item.path, baseOrigin()).href;
+        return `${dateStr} | ${titleStr} | ${urlStr}`;
+      })
+      .join('\n');
+  }
+
+  function exportDateTitleUrlTxt(items) {
+    syncFromStorageIfChanged();
+    const list = items && items.length ? items : sortWishlistItems(Object.values(state.items));
+    if (!list.length) {
+      statusText = '心愿单为空，暂无可导出的项目。';
+      renderPanelBody();
+      return;
+    }
+    const content = `${buildDateTitleUrlLines(list)}\n`;
+    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+    const date = new Date().toISOString().slice(0, 10);
+    triggerDownload(blob, `risurealm-wishlist-links-${date}.txt`);
+    statusText = `已按当前排序导出 ${list.length} 条“日期 + 标题 + 网址”清单 (.txt)。`;
+    renderPanelBody();
+  }
+
+  function exportMarkdownList(items) {
+    if (!items || !items.length) {
+      statusText = '暂无可导出的项目。';
+      renderPanelBody();
+      return;
+    }
+    const lines = [
+      `# RisuRealm 心愿单清单 (${new Date().toISOString().slice(0, 10)})`,
+      '',
+      ...items.map((item) => {
+        const d = resolveItemDisplayDate(item);
+        const t = sanitizeOneLine(item.title || 'Untitled').replace(/\[/g, '【').replace(/\]/g, '】');
+        const u = item.url || new URL(item.path, baseOrigin()).href;
+        const author = item.author ? ` — By ${sanitizeOneLine(item.author)}` : '';
+        const dl = formatDownloadShort(item.download, item.downloadNum);
+        const dlPart = dl ? ` (🔥 ${dl})` : '';
+        const protonPart = item.protonUrls && item.protonUrls.length
+          ? ` · [🌩️ Proton 盘](${item.protonUrls[0]})`
+          : '';
+        return `- \`${d}\` [${t}](${u})${author}${dlPart}${protonPart}`;
+      }),
+      '',
+    ];
+    const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
+    const date = new Date().toISOString().slice(0, 10);
+    triggerDownload(blob, `risurealm-wishlist-${date}.md`);
+    statusText = `已导出 ${items.length} 条 Markdown 链接清单 (.md)。`;
+    renderPanelBody();
+  }
+
+  function csvCell(val) {
+    const s = sanitizeOneLine(val);
+    if (/[",]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
+    return s;
+  }
+
+  function exportCsvTable(items) {
+    if (!items || !items.length) {
+      statusText = '暂无可导出的项目。';
+      renderPanelBody();
+      return;
+    }
+    const header = ['日期', '标题', '网址', '作者', '下载量', '下载数值', '分类', 'Proton外链', '私人备注', '工作流标签', '原站标签'];
+    const rows = items.map((item) => [
+      resolveItemDisplayDate(item),
+      item.title || 'Untitled',
+      item.url || new URL(item.path, baseOrigin()).href,
+      item.author || '',
+      formatDownloadShort(item.download, item.downloadNum),
+      String(item.downloadNum || 0),
+      wishlistGroupLabel(item),
+      (item.protonUrls || []).join(' '),
+      item.note || '',
+      (item.userTags || []).join(' '),
+      (item.tags || []).join(' '),
+    ].map(csvCell).join(','));
+
+    // 前置 UTF-8 BOM (\uFEFF)，保证 Windows Excel 直接双击打开中文/韩文零乱码
+    const blob = new Blob([`\uFEFF${[header.join(','), ...rows].join('\r\n')}\r\n`], { type: 'text/csv;charset=utf-8' });
+    const date = new Date().toISOString().slice(0, 10);
+    triggerDownload(blob, `risurealm-wishlist-${date}.csv`);
+    statusText = `已导出 ${items.length} 条 Excel 兼容表格 (.csv)。`;
+    renderPanelBody();
+  }
 
   function exportWishlist(items, name) {
     syncFromStorageIfChanged();
-    const exportItems = items && items.length ? items : Object.values(state.items);
+    const exportItems = items && items.length ? items : sortWishlistItems(Object.values(state.items));
     if (!exportItems.length) {
-      alert('心愿单为空，暂无可导出项目。');
+      statusText = '心愿单为空，暂无可导出项目。';
+      renderPanelBody();
       return;
     }
     const payload = {
       exportedAt: new Date().toISOString(),
+      sortOrder: sortPref,
       source: 'RisuRealm Wishlist',
       version: 2,
       items: Object.fromEntries(exportItems.map((item) => [item.path, item])),
@@ -2443,53 +3207,422 @@
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
     const date = new Date().toISOString().slice(0, 10);
     triggerDownload(blob, `${name || 'risurealm-wishlist'}-${date}.json`);
+    statusText = `已导出 ${exportItems.length} 条 JSON 完整备份。`;
+    renderPanelBody();
   }
 
-  function exportSelectedWishlist() {
-    const items = getSelectedItems();
-    if (!items.length) {
-      alert('请先勾选要导出的项目。');
+  function triggerMultiFormatFileImport() {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.multiple = true;
+    input.accept = '.json,.txt,.md,.csv,application/json,text/plain,text/markdown,text/csv';
+    input.hidden = true;
+    input.addEventListener('change', async () => {
+      const files = Array.from(input.files || []);
+      input.remove();
+      if (!files.length) return;
+      try {
+        const texts = await Promise.all(files.map((f) => f.text()));
+        await applyFlexibleImportTexts(texts, `${files.length} 个文件`);
+      } catch (error) {
+        console.error('[RisuRealm Wishlist] File import failed', error);
+        statusText = '导入读取失败，请检查文件编码是否为 UTF-8。';
+        renderPanelBody();
+      }
+    });
+    document.body.append(input);
+    input.click();
+  }
+
+  async function applyFlexibleImportTexts(textList, sourceLabel) {
+    const combinedItems = {};
+    textList.forEach((rawText) => {
+      const parsed = parseFlexibleImportPayload(rawText);
+      Object.entries(parsed.items).forEach(([path, item]) => {
+        combinedItems[path] = combinedItems[path] ? mergeTwoWishlistItems(combinedItems[path], item) : item;
+      });
+    });
+
+    const incomingEntries = Object.entries(combinedItems);
+    if (!incomingEntries.length) {
+      statusText = '未识别到有效的 RisuRealm 心愿单 JSON 或角色卡/预设/模块链接。';
+      renderPanelBody();
       return;
     }
-    exportWishlist(items, 'risurealm-wishlist-selected');
-  }
 
-  async function fetchBestCandidateBlob(item) {
-    let lastError = '没有可用下载格式';
-    for (const candidate of downloadCandidates(item)) {
-      try {
-        const response = await fetch(candidate.url);
-        if (!response.ok) {
-          lastError = await downloadErrorMessage(response, candidate);
-          continue;
-        }
-        const blob = await response.blob();
-        return { blob, error: '', name: candidate.name };
-      } catch (error) {
-        lastError = error && error.message ? error.message : '网络错误';
+    if (importMergeMode === 'replace' && Object.keys(state.items).length > 0) {
+      if (!confirm(`当前为“覆盖替换”模式：将用导入的 ${incomingEntries.length} 条记录替换现有的 ${Object.keys(state.items).length} 条记录，确定继续吗？`)) {
+        return;
       }
     }
-    return { blob: null, error: lastError, name: '' };
+
+    let addedCount = 0;
+    let mergedCount = 0;
+    let totalCount = 0;
+
+    await mutateStore((items) => {
+      if (importMergeMode === 'replace') {
+        Object.keys(items).forEach((k) => delete items[k]);
+      }
+      incomingEntries.forEach(([path, item]) => {
+        const prev = items[path];
+        if (prev) {
+          items[path] = mergeTwoWishlistItems(prev, item);
+          mergedCount += 1;
+        } else {
+          items[path] = item;
+          addedCount += 1;
+        }
+      });
+      totalCount = Object.keys(items).length;
+      return true;
+    });
+
+    statusText = `从${sourceLabel}导入完成：新增 ${addedCount} 条，合并更新 ${mergedCount} 条，当前共 ${totalCount} 条。`;
+    renderPanelBody();
   }
 
-  async function downloadSelectedAsZip() {
-    const items = getSelectedItems();
+  function mergeTwoWishlistItems(prev, item) {
+    const mergedProton = Array.from(new Set([...(prev.protonUrls || []), ...(item.protonUrls || [])])).slice(0, 6);
+    const bestDlNum = Math.max(prev.downloadNum || 0, item.downloadNum || 0);
+    const bestDlStr = (item.downloadNum >= (prev.downloadNum || 0) ? item.download : prev.download) || prev.download || item.download || formatDownloadShort('', bestDlNum);
+    const prevTitleIsId = !prev.title || prev.title === 'Untitled' || prev.title === idFromPath(prev.path);
+    const nextTitle = (!prevTitleIsId && (!item.title || item.title === idFromPath(prev.path)))
+      ? prev.title
+      : (item.title || prev.title || 'Untitled');
+
+    return {
+      ...prev,
+      ...item,
+      addedAt: prev.addedAt || item.addedAt || new Date().toISOString(),
+      author: item.author || prev.author || '',
+      changelogDate: item.changelogDate || prev.changelogDate || '',
+      descDigest: item.descDigest || prev.descDigest || '',
+      download: bestDlStr,
+      downloadedAt: item.downloadedAt || prev.downloadedAt || '',
+      downloadName: item.downloadName || prev.downloadName || '',
+      downloadNum: bestDlNum,
+      downloadType: item.downloadType || prev.downloadType || '',
+      downloadUrl: item.downloadUrl || prev.downloadUrl || '',
+      hasProton: Boolean(prev.hasProton || item.hasProton || mergedProton.length > 0),
+      hasUpdate: Boolean(prev.hasUpdate || item.hasUpdate),
+      image: item.image || prev.image || '',
+      note: item.note || prev.note || '',
+      protonUrls: mergedProton,
+      rawType: item.rawType || prev.rawType || '',
+      remoteDate: Math.max(prev.remoteDate || 0, item.remoteDate || 0),
+      seenRemoteDate: Math.max(prev.seenRemoteDate || 0, item.seenRemoteDate || 0, prev.remoteDate || 0, item.remoteDate || 0),
+      tags: normalizeTags([...(prev.tags || []), ...(item.tags || [])]),
+      title: nextTitle,
+      type: (prev.type !== 'character' && item.type === 'character') ? prev.type : (item.type || prev.type || 'character'),
+      updatedAt: new Date().toISOString(),
+      userTags: normalizeTags([...(prev.userTags || []), ...(item.userTags || [])]),
+    };
+  }
+
+  /**
+   * 全格式智能解析器：
+   * 1. 原生 JSON 备份（对象或数组）
+   * 2. “日期 | 标题 | 网址” 或 TSV / CSV 导出清单
+   * 3. Markdown 列表 `- `2026-12-08` [标题](https://realm.risuai.net/character/...)`
+   * 4. 任意混杂文本中的 RisuRealm 卡片网址
+   */
+  function parseFlexibleImportPayload(text) {
+    const trimmed = String(text || '').replace(/^\uFEFF/, '').trim();
+    if (!trimmed) return { version: 2, items: {} };
+
+    if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+      try {
+        return parseJsonImportPayload(trimmed);
+      } catch (_) {
+        // Fall through to line parser
+      }
+    }
+
+    const items = {};
+    const lines = trimmed.split(/\r?\n/);
+
+    lines.forEach((rawLine) => {
+      const line = rawLine.trim();
+      if (!line || /^#/.test(line)) return;
+
+      const urlMatch = line.match(/(?:https?:\/\/realm\.risuai\.net)?(\/(?:character|preset|module)\/[A-Za-z0-9_-]+)/i);
+      if (!urlMatch) return;
+
+      const normalizedPath = canonicalPath(urlMatch[1]);
+      if (!DETAIL_PATH_RE.test(normalizedPath)) return;
+
+      const dateMatch = line.match(/\b(20\d{2}-\d{2}-\d{2})\b/);
+      const ymd = dateMatch ? dateMatch[1] : '';
+      const parsedEpochMin = ymd ? Math.floor(Date.parse(`${ymd}T00:00:00Z`) / 60000) : 0;
+      const addedIso = ymd ? `${ymd}T00:00:00.000Z` : new Date().toISOString();
+
+      let title = '';
+      // 优先识别 `日期 | 标题 | 网址` 格式
+      if (line.includes('|')) {
+        const segs = line.split('|').map((s) => s.trim()).filter(Boolean);
+        const nonDateNonUrl = segs.find((s) => !/^(?:20\d{2}-\d{2}-\d{2}|https?:\/\/|\/(?:character|preset|module)\/)/i.test(s));
+        if (nonDateNonUrl) title = nonDateNonUrl;
+      }
+      // 识别 Markdown `[标题](url)`
+      if (!title) {
+        const mdMatch = line.match(/\[([^\]]+)\]\((?:https?:\/\/realm\.risuai\.net)?\/(?:character|preset|module)\//i);
+        if (mdMatch) title = mdMatch[1].trim();
+      }
+      // 识别 TSV / CSV 分列
+      if (!title && (line.includes('\t') || line.includes(','))) {
+        const sep = line.includes('\t') ? '\t' : ',';
+        const cols = line.split(sep).map((s) => s.replace(/^"|"$/g, '').trim());
+        const candidate = cols.find((s) => s && s !== '标题' && !/^(?:20\d{2}-\d{2}-\d{2}|https?:\/\/|\/(?:character|preset|module)\/)/i.test(s));
+        if (candidate) title = candidate;
+      }
+      // 兜底去除日期与 URL 后的剩余文本
+      if (!title) {
+        title = line
+          .replace(/https?:\/\/[^\s)]+/gi, '')
+          .replace(/\/(?:character|preset|module)\/[A-Za-z0-9_-]+/gi, '')
+          .replace(/\b20\d{2}-\d{2}-\d{2}\b/g, '')
+          .replace(/^[-*•|\s`]+|[-*•|\s`]+$/g, '')
+          .trim();
+      }
+
+      const protonUrls = extractProtonUrls(line);
+      const idFallback = idFromPath(normalizedPath) || 'Untitled';
+
+      items[normalizedPath] = {
+        addedAt: addedIso,
+        author: '',
+        changelogDate: '',
+        descDigest: '',
+        download: '',
+        downloadedAt: '',
+        downloadName: '',
+        downloadNum: 0,
+        downloadType: '',
+        downloadUrl: '',
+        hasProton: protonUrls.length > 0,
+        hasUpdate: false,
+        image: '',
+        note: '',
+        path: normalizedPath,
+        protonUrls,
+        rawType: '',
+        remoteDate: parsedEpochMin > 20000000 ? parsedEpochMin : 0,
+        seenRemoteDate: parsedEpochMin > 20000000 ? parsedEpochMin : 0,
+        tags: [],
+        title: title || idFallback,
+        type: normalizeItemType('', '', normalizedPath),
+        updatedAt: new Date().toISOString(),
+        url: new URL(normalizedPath, baseOrigin()).href,
+        userTags: [],
+      };
+    });
+
+    return { version: 2, items };
+  }
+
+  function parseJsonImportPayload(text) {
+    const parsed = JSON.parse(text);
+    const rawItems = Array.isArray(parsed)
+      ? parsed
+      : parsed && typeof parsed === 'object'
+        ? (parsed.items || parsed)
+        : null;
+
+    if (!rawItems || typeof rawItems !== 'object') {
+      throw new Error('Invalid wishlist JSON');
+    }
+
+    const entries = Array.isArray(rawItems)
+      ? rawItems.map((item) => [item && item.path, item])
+      : Object.entries(rawItems);
+    const items = {};
+
+    entries.forEach(([path, item]) => {
+      if (!item || typeof item !== 'object') return;
+      const normalizedPath = canonicalPath(item.path || path || item.url || '');
+      if (!DETAIL_PATH_RE.test(normalizedPath)) return;
+      const protonUrls = Array.from(new Set([
+        ...(Array.isArray(item.protonUrls) ? item.protonUrls : []),
+        ...extractProtonUrls(item.descDigest || ''),
+        ...extractProtonUrls(item.note || ''),
+      ])).slice(0, 6);
+
+      const rawDl = String(item.download || '').trim();
+      const dlNum = Number(item.downloadNum || 0) || parseDownloadCount(rawDl);
+
+      items[normalizedPath] = {
+        addedAt: String(item.addedAt || new Date().toISOString()),
+        author: String(item.author || ''),
+        changelogDate: String(item.changelogDate || ''),
+        descDigest: String(item.descDigest || ''),
+        download: rawDl || formatDownloadShort('', dlNum),
+        downloadedAt: String(item.downloadedAt || ''),
+        downloadName: String(item.downloadName || ''),
+        downloadNum: dlNum,
+        downloadType: String(item.downloadType || ''),
+        downloadUrl: String(item.downloadUrl || ''),
+        hasProton: Boolean(item.hasProton || protonUrls.length > 0),
+        hasUpdate: Boolean(item.hasUpdate),
+        image: String(item.image || ''),
+        note: String(item.note || ''),
+        path: normalizedPath,
+        protonUrls,
+        rawType: String(item.rawType || item.downloadType || item.type || ''),
+        remoteDate: Number(item.remoteDate || 0),
+        seenRemoteDate: Number(item.seenRemoteDate || item.remoteDate || 0),
+        tags: normalizeTags(item.tags || []),
+        title: String(item.title || normalizedPath.split('/').pop() || 'Untitled'),
+        type: normalizeItemType(item.type, item.downloadType, normalizedPath),
+        updatedAt: new Date().toISOString(),
+        url: new URL(normalizedPath, baseOrigin()).href,
+        userTags: normalizeTags(item.userTags || []),
+      };
+    });
+
+    return { version: 2, items };
+  }
+
+  /* ==========================================================================
+     8. 防封号串行限速批量下载 + 大体积 CharX 流式分卷 ZIP 打包
+     ========================================================================== */
+
+  async function fetchBestCandidateBlob(item, signal, onRateLimitWait) {
+    let lastError = '没有可用下载格式';
+    const cands = downloadCandidates(item);
+
+    for (let cIdx = 0; cIdx < cands.length; cIdx += 1) {
+      if (signal && signal.aborted) return { aborted: true, blob: null, error: '已手动停止', name: '', rateLimited: false };
+      const candidate = cands[cIdx];
+
+      if (cIdx > 0) {
+        await sleepWithAbort(FORMAT_FALLBACK_DELAY_MS, signal);
+        if (signal && signal.aborted) return { aborted: true, blob: null, error: '已手动停止', name: '', rateLimited: false };
+      }
+
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        try {
+          const response = await fetch(candidate.url, { signal });
+          if (response.status === 429 || response.status === 503) {
+            if (attempt < 2) {
+              const headerSec = Number(response.headers.get('Retry-After'));
+              const waitSec = Number.isFinite(headerSec) && headerSec > 0
+                ? Math.min(45, headerSec)
+                : (attempt === 0 ? 8 : 16);
+              if (onRateLimitWait) onRateLimitWait(waitSec, response.status);
+              await sleepWithAbort(waitSec * 1000, signal);
+              if (signal && signal.aborted) return { aborted: true, blob: null, error: '已手动停止', name: '', rateLimited: false };
+              continue;
+            }
+            return {
+              aborted: false,
+              blob: null,
+              error: `服务器限流 (${response.status})`,
+              name: '',
+              rateLimited: true,
+            };
+          }
+
+          if (!response.ok) {
+            lastError = await downloadErrorMessage(response, candidate);
+            break; // 换下一个候选格式
+          }
+
+          const blob = await response.blob();
+          return { aborted: false, blob, error: '', name: candidate.name, rateLimited: false };
+        } catch (error) {
+          if ((signal && signal.aborted) || (error && error.name === 'AbortError')) {
+            return { aborted: true, blob: null, error: '已手动停止', name: '', rateLimited: false };
+          }
+          lastError = error && error.message ? error.message : '网络错误';
+          break;
+        }
+      }
+    }
+
+    return { aborted: false, blob: null, error: lastError, name: '', rateLimited: false };
+  }
+
+  async function downloadSelectedAsZip(sortedAllItems) {
+    if (isDownloading || checkingUpdates) return;
+    const baseList = sortedAllItems || sortWishlistItems(Object.values(state.items));
+    const items = baseList.filter((item) => selectedPaths.has(item.path));
     if (!items.length) {
-      alert('请先勾选要打包下载的项目。');
+      statusText = '请先勾选要打包下载的项目。';
+      renderPanelBody();
       return;
     }
 
-    const zipFiles = [];
+    const abortCtrl = new AbortController();
+    activeTaskAbort = abortCtrl;
+    isDownloading = true;
+
+    let volumeEntries = [];
+    let volumeBytes = 0;
+    let volumeIndex = 1;
+    let flushedVolumes = 0;
+    const directSavedFiles = [];
     const usedNames = new Set();
     const succeededPaths = [];
     const failed = [];
+    let stoppedByRateLimit = false;
+    const dateStr = new Date().toISOString().slice(0, 10);
+
+    const flushCurrentVolume = async (isFinalFlush) => {
+      if (!volumeEntries.length) return;
+      const isMultiPart = flushedVolumes > 0 || !isFinalFlush;
+      const partSuffix = isMultiPart ? `-part${volumeIndex}` : '';
+      const manifest = {
+        directSavedLargeFiles: directSavedFiles,
+        exportedAt: new Date().toISOString(),
+        failed,
+        items: items.filter((it) => succeededPaths.includes(it.path)),
+        part: volumeIndex,
+        protonLinksSummary: items
+          .filter((it) => Array.isArray(it.protonUrls) && it.protonUrls.length > 0)
+          .map((it) => ({ path: it.path, protonUrls: it.protonUrls, title: it.title })),
+        volumeFilesCount: volumeEntries.length,
+      };
+      const manifestBlob = new Blob([JSON.stringify(manifest, null, 2)], { type: 'application/json;charset=utf-8' });
+      const manifestCrc = await computeBlobCrc32Stream(manifestBlob);
+      const entriesToPack = [...volumeEntries, { blob: manifestBlob, crc: manifestCrc, name: 'wishlist-manifest.json' }];
+
+      const zipBlob = buildStoreZipFromBlobs(entriesToPack);
+      triggerDownload(zipBlob, `risurealm-wishlist-pack-${dateStr}${partSuffix}.zip`);
+      flushedVolumes += 1;
+      volumeIndex += 1;
+      // 立即清空当前卷 Blob 引用，交给浏览器垃圾回收释放大文件占用
+      volumeEntries = [];
+      volumeBytes = 0;
+    };
 
     for (let i = 0; i < items.length; i += 1) {
+      if (abortCtrl.signal.aborted) break;
       const item = items[i];
-      statusText = `正在拉取并打包 (${i + 1}/${items.length}): ${item.title || item.path}`;
+
+      // 防封号串行随机抖动限速：绝不并发轰炸接口
+      if (i > 0) {
+        const delayMs = BATCH_DELAY_MIN_MS + Math.floor(Math.random() * BATCH_DELAY_JITTER_MS);
+        statusText = `🛡️ 防封号礼貌间隔等待 ${(delayMs / 1000).toFixed(1)}s... (已完成 ${i}/${items.length} · 当前卷 ${formatBytes(volumeBytes)})`;
+        renderPanelBody();
+        await sleepWithAbort(delayMs, abortCtrl.signal);
+        if (abortCtrl.signal.aborted) break;
+      }
+
+      statusText = `正在串行拉取 (${i + 1}/${items.length} · 当前卷 ${formatBytes(volumeBytes)}): ${item.title || item.path}`;
       renderPanelBody();
 
-      const res = await fetchBestCandidateBlob(item);
+      const res = await fetchBestCandidateBlob(item, abortCtrl.signal, (waitSec, code) => {
+        statusText = `⚠️ 触发服务器限流保护 (${code})，自动暂停 ${waitSec}s 后重试 (${i + 1}/${items.length})...`;
+        renderPanelBody();
+      });
+
+      if (res.aborted) break;
+      if (res.rateLimited) {
+        failed.push(`${item.title || item.path} - ${res.error}`);
+        stoppedByRateLimit = true;
+        break;
+      }
       if (!res.blob) {
         failed.push(`${item.title || item.path} - ${res.error}`);
         continue;
@@ -2504,60 +3637,120 @@
       }
       usedNames.add(fname.toLowerCase());
 
-      const bytes = new Uint8Array(await res.blob.arrayBuffer());
-      zipFiles.push({ bytes, name: fname });
-      succeededPaths.push(item.path);
+      const fileSize = res.blob.size || 0;
+
+      // 超大单卡（>= 320 MB 的巨型 CharX）直接独立落盘保存，避免塞进 ZIP 占用分卷
+      if (fileSize >= DIRECT_SAVE_SINGLE_FILE_BYTES) {
+        triggerDownload(res.blob, fname);
+        directSavedFiles.push({ bytes: fileSize, name: fname, path: item.path });
+        succeededPaths.push(item.path);
+        statusText = `📦 检测到超大文件 (${formatBytes(fileSize)})，已自动独立直存：${fname}`;
+        renderPanelBody();
+        continue;
+      }
+
+      // 若加入当前文件会导致单卷超过 450 MB，先将当前卷刷盘下载并释放内存！
+      if (volumeEntries.length > 0 && (volumeBytes + fileSize) > MAX_ZIP_VOLUME_BYTES) {
+        statusText = `📦 当前分卷已达 ${formatBytes(volumeBytes)}，正在自动导出分卷 #${volumeIndex} 并释放内存...`;
+        renderPanelBody();
+        await flushCurrentVolume(false);
+        await sleepWithAbort(1000, abortCtrl.signal);
+      }
+
+      statusText = `正在流式校验 CRC32 (${formatBytes(fileSize)}): ${fname}`;
+      renderPanelBody();
+      try {
+        const crc = await computeBlobCrc32Stream(res.blob, abortCtrl.signal);
+        volumeEntries.push({ blob: res.blob, crc, name: fname });
+        volumeBytes += fileSize;
+        succeededPaths.push(item.path);
+      } catch (err) {
+        if (abortCtrl.signal.aborted || (err && err.name === 'AbortError')) break;
+        failed.push(`${item.title || item.path} - 流式校验失败`);
+      }
     }
 
-    if (!zipFiles.length) {
-      statusText = '打包失败：所选项目均未能成功下载。';
+    const wasAborted = abortCtrl.signal.aborted;
+
+    // 即使中途手动停止或遇到限流，只要已拉取到文件就自动打包保存，绝不白费流量
+    if (volumeEntries.length > 0) {
+      await flushCurrentVolume(true);
+    }
+
+    isDownloading = false;
+    activeTaskAbort = null;
+
+    if (succeededPaths.length) {
+      markItemsDownloaded(succeededPaths);
+    }
+
+    if (!succeededPaths.length) {
+      statusText = wasAborted
+        ? '已取消打包下载。'
+        : `打包失败：所选项目未能下载${failed.length ? ` (${failed[0]})` : ''}。`;
       renderPanelBody();
-      if (failed.length) alert(`打包下载失败：\n${failed.join('\n')}`);
       return;
     }
 
-    const manifest = {
-      exportedAt: new Date().toISOString(),
-      failed,
-      items: items.filter((it) => succeededPaths.includes(it.path)),
-      protonLinksSummary: items
-        .filter((it) => Array.isArray(it.protonUrls) && it.protonUrls.length > 0)
-        .map((it) => ({ path: it.path, protonUrls: it.protonUrls, title: it.title })),
-      totalPacked: zipFiles.length,
-    };
-    zipFiles.push({
-      bytes: new TextEncoder().encode(JSON.stringify(manifest, null, 2)),
-      name: 'wishlist-manifest.json',
-    });
-
-    const zipBlob = buildStoreZipBlob(zipFiles);
-    const date = new Date().toISOString().slice(0, 10);
-    triggerDownload(zipBlob, `risurealm-wishlist-pack-${date}.zip`);
-    markItemsDownloaded(succeededPaths);
-
-    statusText = failed.length
-      ? `ZIP 打包完成：成功打入 ${succeededPaths.length} 个文件，失败 ${failed.length} 个。`
-      : `ZIP 打包完成：共 ${succeededPaths.length} 个项目已合成为单个压缩包下载。`;
+    const volDesc = flushedVolumes > 1 ? `（共自动拆分为 ${flushedVolumes} 个内存安全分卷）` : '';
+    const directDesc = directSavedFiles.length ? `，另有 ${directSavedFiles.length} 个超大文件已独立直存` : '';
+    if (wasAborted) {
+      statusText = `⏹ 已手动停止：已为您打包保存前 ${succeededPaths.length} 个已完成项目${volDesc}${directDesc}。`;
+    } else if (stoppedByRateLimit) {
+      statusText = `⚠️ 触发限流保护已安全停机：已保存前 ${succeededPaths.length} 个项目${volDesc}${directDesc}，建议稍后再试剩余项。`;
+    } else if (failed.length) {
+      statusText = `ZIP 完成：成功保存 ${succeededPaths.length} 个${volDesc}${directDesc}，失败 ${failed.length} 个。`;
+    } else {
+      statusText = `ZIP 打包完成：全部 ${succeededPaths.length} 个项目已保存${volDesc}${directDesc}。`;
+    }
     renderPanelBody();
   }
 
-  async function downloadSelectedItems() {
-    const items = getSelectedItems();
+  async function downloadSelectedItems(sortedAllItems) {
+    if (isDownloading || checkingUpdates) return;
+    const baseList = sortedAllItems || sortWishlistItems(Object.values(state.items));
+    const items = baseList.filter((item) => selectedPaths.has(item.path));
     if (!items.length) {
-      alert('请先勾选要下载的项目。');
+      statusText = '请先勾选要下载的项目。';
+      renderPanelBody();
       return;
     }
-    if (items.length > 6 && !confirm(`将逐个下载 ${items.length} 个文件（如需单文件免弹窗可使用“📦 打包ZIP”）。继续吗？`)) {
+    if (items.length > 6 && !confirm(`将以 1.5~2.5s 防封号安全间隔逐个下载 ${items.length} 个文件（也可点“📦 打包ZIP”合成为压缩包）。继续吗？`)) {
       return;
     }
 
+    const abortCtrl = new AbortController();
+    activeTaskAbort = abortCtrl;
+    isDownloading = true;
+
     const failed = [];
     const succeededPaths = [];
+
     for (let i = 0; i < items.length; i += 1) {
+      if (abortCtrl.signal.aborted) break;
       const item = items[i];
-      statusText = `正在下载 (${i + 1}/${items.length}): ${item.title || item.path}`;
+
+      if (i > 0) {
+        const delayMs = BATCH_DELAY_MIN_MS + Math.floor(Math.random() * BATCH_DELAY_JITTER_MS);
+        statusText = `🛡️ 防封号礼貌间隔等待 ${(delayMs / 1000).toFixed(1)}s... (${i}/${items.length})`;
+        renderPanelBody();
+        await sleepWithAbort(delayMs, abortCtrl.signal);
+        if (abortCtrl.signal.aborted) break;
+      }
+
+      statusText = `正在串行下载 (${i + 1}/${items.length}): ${item.title || item.path}`;
       renderPanelBody();
-      const res = await fetchBestCandidateBlob(item);
+
+      const res = await fetchBestCandidateBlob(item, abortCtrl.signal, (waitSec, code) => {
+        statusText = `⚠️ 触发服务器限流 (${code})，暂停 ${waitSec}s 后重试...`;
+        renderPanelBody();
+      });
+
+      if (res.aborted) break;
+      if (res.rateLimited) {
+        failed.push(`${item.title || item.path} - ${res.error}`);
+        break;
+      }
       if (!res.blob) {
         failed.push(`${item.title || item.path} - ${res.error}`);
       } else {
@@ -2566,16 +3759,18 @@
       }
     }
 
+    const wasAborted = abortCtrl.signal.aborted;
+    isDownloading = false;
+    activeTaskAbort = null;
+
     if (succeededPaths.length) markItemsDownloaded(succeededPaths);
 
-    statusText = failed.length
-      ? `下载完成，成功 ${succeededPaths.length} 个，失败 ${failed.length} 个。`
-      : `全部 ${items.length} 个项目下载完成。`;
+    statusText = wasAborted
+      ? `⏹ 已停止下载：已保存前 ${succeededPaths.length} 个文件。`
+      : failed.length
+        ? `下载结束：成功 ${succeededPaths.length} 个，失败 ${failed.length} 个。`
+        : `全部 ${items.length} 个项目已按安全间隔下载完成。`;
     renderPanelBody();
-
-    if (failed.length) {
-      alert(`以下项目下载失败：\n${failed.slice(0, 10).join('\n')}${failed.length > 10 ? '\n...' : ''}`);
-    }
   }
 
   async function downloadErrorMessage(response, candidate) {
@@ -2593,11 +3788,16 @@
     return `${candidate.format || 'download'} ${response.status}${message ? ` ${message}` : ''}`;
   }
 
+  /**
+   * 精准按卡片真实格式排定首选下载接口：
+   * 若已知 rawType === 'normal'，直接首选 png-v3（彻底消除原先盲试 charx-v3 产生的 400/404 无效请求！）
+   */
   function downloadCandidates(item) {
     const id = idFromPath(item.path);
     if (!id) return [];
 
     const title = safeFileName(item.title || id);
+    const rawType = String(item.rawType || item.downloadType || '').toLowerCase();
     const type = String(item.downloadType || item.type || typeFromPath(item.path)).toLowerCase();
     const candidates = [];
     const addFormat = (format, ext) => {
@@ -2611,26 +3811,31 @@
         url: item.downloadUrl,
       });
     }
-    if (type === 'charx') addFormat('charx-v3', 'charx');
-    if (type === 'charx' || type === 'normal' || type === 'character') {
+
+    if (type === 'preset' || rawType === 'preset') {
+      addFormat('preset-risu-v1', 'risupreset');
+      addFormat('preset-st-chat', 'json');
+    } else if (type === 'module' || type === 'lorebook' || rawType === 'module') {
+      addFormat('module-v1', 'json');
+      addFormat('lorebook-v3', 'json');
+      addFormat('lorebook-v2', 'json');
+    } else if (rawType === 'normal') {
+      // 明确为普通 PNG/JSON 角色卡时，直接请求 png-v3，避免无谓触发 charx-v3 404
+      addFormat('png-v3', 'png');
+      addFormat('charx-v3', 'charx');
+      addFormat('json-v3', 'json');
+      addFormat('json-v2', 'json');
+    } else {
+      // charx 或未知细分格式的角色卡
       addFormat('charx-v3', 'charx');
       addFormat('png-v3', 'png');
       addFormat('json-v3', 'json');
       addFormat('json-v2', 'json');
     }
-    if (type === 'preset') {
-      addFormat('preset-risu-v1', 'risupreset');
-      addFormat('preset-st-chat', 'json');
-    }
-    if (type === 'module' || type === 'lorebook') {
-      addFormat('module-v1', 'json');
-      addFormat('lorebook-v3', 'json');
-      addFormat('lorebook-v2', 'json');
-    }
 
     const seen = new Set();
     return candidates.filter((candidate) => {
-      const url = new URL(candidate.url, location.origin).href;
+      const url = new URL(candidate.url, baseOrigin()).href;
       const downloadUrl = withApiDownloadOptions(url);
       if (seen.has(downloadUrl)) return false;
       seen.add(downloadUrl);
@@ -2640,7 +3845,7 @@
   }
 
   function withApiDownloadOptions(url) {
-    const normalized = new URL(url, location.origin);
+    const normalized = new URL(url, baseOrigin());
     if (normalized.pathname.includes('/api/v1/download/')) {
       normalized.searchParams.set('cors', 'true');
       if (nonCommercialDownload) normalized.searchParams.set('non_commercial', 'true');
@@ -2669,126 +3874,12 @@
     document.body.append(link);
     link.click();
     link.remove();
-    setTimeout(() => URL.revokeObjectURL(link.href), 1500);
+    // 给大体积分卷/CharX 留足 30 秒浏览器落盘读取窗口再释放 ObjectURL
+    setTimeout(() => URL.revokeObjectURL(link.href), 30000);
   }
 
   function safeFileName(name) {
     return String(name || 'risurealm-card').replace(/[\\/:*?"<>|]+/g, '_').slice(0, 120);
-  }
-
-  function importWishlist() {
-    const input = document.createElement('input');
-    input.type = 'file';
-    input.accept = 'application/json,.json';
-    input.hidden = true;
-    input.addEventListener('change', async () => {
-      const file = input.files && input.files[0];
-      input.remove();
-      if (!file) return;
-
-      try {
-        const imported = parseImportPayload(await file.text());
-        const count = Object.keys(imported.items).length;
-        if (!count) {
-          alert('没有找到可导入的心愿单项目。');
-          return;
-        }
-        if (!confirm(`导入 ${count} 条心愿单项目？将与所有标签页的最新列表原子合并，重复项目会保留并合并私人备注、标签与 Proton 链接。`)) {
-          return;
-        }
-
-        let addedCount = 0;
-        let totalCount = 0;
-        await mutateStore((items) => {
-          const before = Object.keys(items).length;
-          Object.entries(imported.items).forEach(([path, item]) => {
-            const prev = items[path];
-            if (prev) {
-              const mergedProton = Array.from(new Set([...(prev.protonUrls || []), ...(item.protonUrls || [])])).slice(0, 6);
-              items[path] = {
-                ...prev,
-                ...item,
-                downloadedAt: item.downloadedAt || prev.downloadedAt || '',
-                hasProton: Boolean(prev.hasProton || item.hasProton || mergedProton.length > 0),
-                note: item.note || prev.note || '',
-                protonUrls: mergedProton,
-                tags: normalizeTags([...(prev.tags || []), ...(item.tags || [])]),
-                userTags: normalizeTags([...(prev.userTags || []), ...(item.userTags || [])]),
-              };
-            } else {
-              items[path] = item;
-            }
-          });
-          totalCount = Object.keys(items).length;
-          addedCount = totalCount - before;
-          return true;
-        });
-
-        statusText = `导入完成：新增 ${addedCount} 条，当前总计 ${totalCount} 条。`;
-        renderPanelBody();
-      } catch (error) {
-        console.error('[RisuRealm Wishlist] Import failed', error);
-        alert('导入失败：请选择由 RisuRealm Wishlist 导出的 JSON 文件。');
-      }
-    });
-    document.body.append(input);
-    input.click();
-  }
-
-  function parseImportPayload(text) {
-    const parsed = JSON.parse(text);
-    const rawItems = Array.isArray(parsed)
-      ? parsed
-      : parsed && typeof parsed === 'object'
-        ? parsed.items
-        : null;
-
-    if (!rawItems || typeof rawItems !== 'object') {
-      throw new Error('Invalid wishlist payload');
-    }
-
-    const entries = Array.isArray(rawItems)
-      ? rawItems.map((item) => [item && item.path, item])
-      : Object.entries(rawItems);
-    const items = {};
-
-    entries.forEach(([path, item]) => {
-      if (!item || typeof item !== 'object') return;
-      const normalizedPath = canonicalPath(item.path || path || item.url || '');
-      if (!DETAIL_PATH_RE.test(normalizedPath)) return;
-      const protonUrls = Array.from(new Set([
-        ...(Array.isArray(item.protonUrls) ? item.protonUrls : []),
-        ...extractProtonUrls(item.descDigest || ''),
-        ...extractProtonUrls(item.note || ''),
-      ])).slice(0, 6);
-
-      items[normalizedPath] = {
-        addedAt: String(item.addedAt || new Date().toISOString()),
-        author: String(item.author || ''),
-        changelogDate: String(item.changelogDate || ''),
-        descDigest: String(item.descDigest || ''),
-        downloadedAt: String(item.downloadedAt || ''),
-        downloadName: String(item.downloadName || ''),
-        downloadType: String(item.downloadType || ''),
-        downloadUrl: String(item.downloadUrl || ''),
-        hasProton: Boolean(item.hasProton || protonUrls.length > 0),
-        hasUpdate: Boolean(item.hasUpdate),
-        image: String(item.image || ''),
-        note: String(item.note || ''),
-        path: normalizedPath,
-        protonUrls,
-        remoteDate: Number(item.remoteDate || 0),
-        seenRemoteDate: Number(item.seenRemoteDate || item.remoteDate || 0),
-        tags: normalizeTags(item.tags || []),
-        title: String(item.title || normalizedPath.split('/').pop() || 'Untitled'),
-        type: normalizeItemType(item.type, item.downloadType, normalizedPath),
-        updatedAt: new Date().toISOString(),
-        url: new URL(normalizedPath, location.origin).href,
-        userTags: normalizeTags(item.userTags || []),
-      };
-    });
-
-    return { version: 2, items };
   }
 
   function refreshAll(options = {}) {
@@ -2806,7 +3897,7 @@
   }
 
   function scheduleScan() {
-    if (observerScheduled) return;
+    if (!hydrationReady || observerScheduled) return;
     observerScheduled = true;
     requestAnimationFrame(() => {
       observerScheduled = false;
