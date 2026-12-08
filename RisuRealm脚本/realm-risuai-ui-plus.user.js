@@ -1,13 +1,13 @@
 // ==UserScript==
 // @name         RisuRealm UI Plus
 // @namespace    https://realm.risuai.net/
-// @version      2.2.0
+// @version      2.3.1
 // @license      MIT
-// @description  全方位现代化增强 RisuRealm（桌面+手机双端适配）：极速图片预载、上传日期与简介更新日志双显、Proton Drive 等外置网盘醒目标注、列表展开全文、直达排序栏、一键解锁 NSFW、多Tag组合搜索、创作者主页排序、本地屏蔽器与三态深色模式。
-// @description:en Modernize RisuRealm (Desktop & Mobile): fast image preconnect, upload & changelog dates, Proton Drive link badges, inline full description toggle, 1-tap sort bar, 1-tap NSFW unlock, multi-tag search builder, creator page sorter, local blocker & 3-state dark mode.
-// @description:zh-CN 全方位现代化增强 RisuRealm（桌面+手机双端适配）：极速图片预载、上传日期与简介更新日志双显、Proton Drive 等外置网盘醒目标注、列表展开全文、直达排序栏、一键解锁 NSFW、多Tag组合搜索、创作者主页排序、本地屏蔽器与三态深色模式。
-// @description:ko RisuRealm 현대화 (PC/모바일 완벽 대응): 빠른 이미지 로딩, 업로드/업데이트 날짜 표시, Proton Drive 링크 배지, 설명 펼치기, 원클릭 정렬 및 NSFW 토글, 다중 태그 검색, 제작자 페이지 정렬, 로컬 차단 및 다크 모드.
-// @description:ja RisuRealm フルモダン化（PC・スマホ対応）：高速画像読み込み、投稿日・更新日表示、Proton Drive リンク強調バッジ、説明文展開、ワンタップ並び替え・NSFW切替、複数タグ検索、作者ページ並び替え、ミュート機能、ダークモード。
+// @description  全方位现代化增强 RisuRealm（桌面+手机双端适配）：SvelteKit 水合零冲突、高对比度深浅色主题、极速图片预载、上传日期与简介更新日志双显、Proton Drive 等外置网盘醒目标注、列表展开全文、直达排序栏、一键解锁 NSFW、多Tag组合搜索、创作者主页排序与本地屏蔽器。
+// @description:en Modernize RisuRealm (Desktop & Mobile): hydration-safe SPA enhancements, high-contrast light/dark theme, fast image preconnect, upload & changelog dates, Proton Drive link badges, inline full description toggle, 1-tap sort & NSFW unlock, multi-tag search builder, creator sorter & local blocker.
+// @description:zh-CN 全方位现代化增强 RisuRealm（桌面+手机双端适配）：SvelteKit 水合零冲突、高对比度深浅色主题、极速图片预载、上传日期与简介更新日志双显、Proton Drive 等外置网盘醒目标注、列表展开全文、直达排序栏、一键解锁 NSFW、多Tag组合搜索、创作者主页排序与本地屏蔽器。
+// @description:ko RisuRealm 현대화 (PC/모바일 완벽 대응): SvelteKit 호환, 고대비 라이트/다크 모드, 빠른 이미지 로딩, 업로드/업데이트 날짜 표시, Proton Drive 링크 배지, 설명 펼치기, 원클릭 정렬 및 NSFW 토글, 다중 태그 검색, 제작자 페이지 정렬 및 로컬 차단.
+// @description:ja RisuRealm フルモダン化（PC・スマホ対応）：SvelteKit ハイドレーション安全対応、高コントラスト明暗テーマ、高速画像読み込み、投稿日・更新日表示、Proton Drive リンク強調バッジ、説明文展開、ワンタップ並び替え・NSFW切替、複数タグ検索、作者ページ並び替え、ミュート機能。
 // @match        https://realm.risuai.net/*
 // @icon         https://realm.risuai.net/favicon.ico
 // @run-at       document-start
@@ -15,20 +15,29 @@
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_addValueChangeListener
+// @grant        unsafeWindow
 // ==/UserScript==
 
 (function () {
   'use strict';
 
-  if (window.__RisuRealmUiPlusV22) return;
+  const pageWin = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+  if (window.__RisuRealmUiPlusV22 || pageWin.__RisuRealmUiPlusV22) return;
   window.__RisuRealmUiPlus = true;
   window.__RisuRealmUiPlusV2 = true;
   window.__RisuRealmUiPlusV22 = true;
+  try {
+    pageWin.__RisuRealmUiPlus = true;
+    pageWin.__RisuRealmUiPlusV2 = true;
+    pageWin.__RisuRealmUiPlusV22 = true;
+  } catch (_) {
+    // Ignore cross-sandbox write restriction if any
+  }
 
   const THEME_STORAGE_KEY = 'rrui:color-scheme:v2';
+  let activeThemeMode = null;
   const BLOCKLIST_KEY = 'rrui:blocklist:v1';
   const NON_COMMERCIAL_KEY = 'rrw:noncommercial:v1';
-  const FILTER_PARAMS = ['sort', 'mode', 'nsfw', 'q'];
   const BROADCAST_NAME = 'rrui:sync:v22';
   const TAB_ID = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
     ? crypto.randomUUID()
@@ -37,10 +46,14 @@
   // 共享给 Wishlist 脚本的元数据缓存（零额外 API 请求透出完整简介、Proton 链接与时间戳）
   const cardMetaMap = new Map();
   window.__RisuRealmMetaCache = cardMetaMap;
+  try {
+    pageWin.__RisuRealmMetaCache = cardMetaMap;
+  } catch (_) {
+    // Ignore
+  }
 
-  // 在 document-start 阶段立即注入 <meta name="color-scheme">、No-CORS 预连接与 SvelteKit 数据拦截器
-  const schemeMeta = ensureColorSchemeMeta();
-  applyStoredThemeToMeta(schemeMeta);
+  // 在 document-start 阶段仅操作 <html> 属性、<head> 样式/预连接与 fetch 钩子，绝不触碰 <body> 内 SSR 水合树
+  applyThemeState();
   injectNoCorsPreconnect('https://sv.risuai.xyz');
   hookSvelteDataFetch();
   fixHardcodedV2PngDownloadFilename();
@@ -50,123 +63,106 @@
   let blockChannel = null;
   let creatorSortMode = 'default';
   let creatorFilterText = '';
+  let hydrationCompleted = false;
 
   const css = `
     /* ==========================================================================
-       1. Modern Web Guidance: Color-Scheme & light-dark() 自适应深浅色系统
+       1. 高对比度确定性双主题系统 (html[data-rrui-scheme="light" | "dark"])
+       彻底解决 document-start 阶段 <head> 未生成导致的浅色/深色错位与黑字难辨问题
        ========================================================================== */
-    :root {
-      --rrui-canvas: #ffffff;
+    :root,
+    html[data-rrui-scheme="light"] {
+      color-scheme: light;
+      --rrui-canvas: #f8fafc;
       --rrui-surface: #ffffff;
-      --rrui-surface-elevated: #f9fafb;
-      --rrui-surface-muted: #f3f4f6;
-      --rrui-text: #111827;
-      --rrui-text-muted: #4b5563;
-      --rrui-border: #e5e7eb;
-      --rrui-pill-bg: #e5e7eb;
-      --rrui-pill-text: #1f2937;
+      --rrui-surface-elevated: #f1f5f9;
+      --rrui-surface-muted: #e2e8f0;
+      --rrui-text: #0f172a;
+      --rrui-text-secondary: #334155;
+      --rrui-text-muted: #475569;
+      --rrui-border: #cbd5e1;
+      --rrui-pill-bg: #e2e8f0;
+      --rrui-pill-text: #0f172a;
       --rrui-accent: #e11d48;
       --rrui-accent-border: #fb7185;
       --rrui-primary: #2563eb;
       --rrui-primary-soft: rgba(37, 99, 235, 0.12);
       --rrui-focus: #2563eb;
       --rrui-header-bg: #1d4ed8;
-      --rrui-footer-bg: #2563eb;
+      --rrui-footer-bg: #1d4ed8;
 
-      @media (prefers-color-scheme: dark) {
-        --rrui-canvas: #0b0f19;
-        --rrui-surface: #111827;
-        --rrui-surface-elevated: #172033;
-        --rrui-surface-muted: #1f2937;
-        --rrui-text: #f3f4f6;
-        --rrui-text-muted: #9ca3af;
-        --rrui-border: #374151;
-        --rrui-pill-bg: #1f2937;
-        --rrui-pill-text: #e5e7eb;
-        --rrui-primary: #3b82f6;
-        --rrui-primary-soft: rgba(59, 130, 246, 0.22);
-        --rrui-focus: #60a5fa;
-        --rrui-header-bg: #1e3a8a;
-        --rrui-footer-bg: #1e40af;
-      }
+      --rrui-nsfw-fg: #be123c;
+      --rrui-badge-hot-fg: #9a3412;
+      --rrui-badge-date-fg: #1e293b;
+      --rrui-badge-updated-fg: #92400e;
+      --rrui-badge-proton-fg: #4c1d95;
+      --rrui-badge-charx-fg: #6b21a8;
+      --rrui-badge-lore-fg: #065f46;
+      --rrui-badge-asset-fg: #1e40af;
+      --rrui-ext-fg: #0369a1;
+      --rrui-ext-proton-fg: #4c1d95;
 
-      @supports (color: light-dark(white, black)) {
-        --rrui-canvas: light-dark(#ffffff, #0b0f19);
-        --rrui-surface: light-dark(#ffffff, #111827);
-        --rrui-surface-elevated: light-dark(#f9fafb, #172033);
-        --rrui-surface-muted: light-dark(#f3f4f6, #1f2937);
-        --rrui-text: light-dark(#111827, #f3f4f6);
-        --rrui-text-muted: light-dark(#4b5563, #9ca3af);
-        --rrui-border: light-dark(#e5e7eb, #374151);
-        --rrui-pill-bg: light-dark(#e5e7eb, #1f2937);
-        --rrui-pill-text: light-dark(#1f2937, #e5e7eb);
-        --rrui-primary: light-dark(#2563eb, #3b82f6);
-        --rrui-primary-soft: light-dark(rgba(37, 99, 235, 0.12), rgba(59, 130, 246, 0.22));
-        --rrui-focus: light-dark(#2563eb, #60a5fa);
-        --rrui-header-bg: light-dark(#1d4ed8, #1e3a8a);
-        --rrui-footer-bg: light-dark(#2563eb, #1e40af);
-      }
-
-      color-scheme: light dark;
       accent-color: var(--rrui-accent);
       scroll-padding-bottom: calc(5.25rem + env(safe-area-inset-bottom, 0px));
     }
 
-    :root:has(> head > meta[name="color-scheme"][content="dark"]) {
+    html[data-rrui-scheme="dark"] {
       color-scheme: dark;
       --rrui-canvas: #0b0f19;
       --rrui-surface: #111827;
       --rrui-surface-elevated: #172033;
       --rrui-surface-muted: #1f2937;
-      --rrui-text: #f3f4f6;
-      --rrui-text-muted: #9ca3af;
+      --rrui-text: #f8fafc;
+      --rrui-text-secondary: #cbd5e1;
+      --rrui-text-muted: #94a3b8;
       --rrui-border: #374151;
       --rrui-pill-bg: #1f2937;
-      --rrui-pill-text: #e5e7eb;
+      --rrui-pill-text: #f1f5f9;
+      --rrui-accent: #e11d48;
+      --rrui-accent-border: #fb7185;
       --rrui-primary: #3b82f6;
       --rrui-primary-soft: rgba(59, 130, 246, 0.22);
       --rrui-focus: #60a5fa;
       --rrui-header-bg: #1e3a8a;
       --rrui-footer-bg: #1e40af;
+
+      --rrui-nsfw-fg: #fda4af;
+      --rrui-badge-hot-fg: #fdba74;
+      --rrui-badge-date-fg: #e2e8f0;
+      --rrui-badge-updated-fg: #fcd34d;
+      --rrui-badge-proton-fg: #ddd6fe;
+      --rrui-badge-charx-fg: #e9d5ff;
+      --rrui-badge-lore-fg: #6ee7b7;
+      --rrui-badge-asset-fg: #93c5fd;
+      --rrui-ext-fg: #7dd3fc;
+      --rrui-ext-proton-fg: #ede9fe;
     }
 
-    :root:has(> head > meta[name="color-scheme"][content="light"]) {
-      color-scheme: light;
-      --rrui-canvas: #ffffff;
-      --rrui-surface: #ffffff;
-      --rrui-surface-elevated: #f9fafb;
-      --rrui-surface-muted: #f3f4f6;
-      --rrui-text: #111827;
-      --rrui-text-muted: #4b5563;
-      --rrui-border: #e5e7eb;
-      --rrui-pill-bg: #e5e7eb;
-      --rrui-pill-text: #1f2937;
-      --rrui-primary: #2563eb;
-      --rrui-primary-soft: rgba(37, 99, 235, 0.12);
-      --rrui-focus: #2563eb;
-      --rrui-header-bg: #1d4ed8;
-      --rrui-footer-bg: #2563eb;
-    }
-
-    body {
+    html[data-rrui-scheme] body {
       background-color: var(--rrui-canvas);
       color: var(--rrui-text);
       overflow-wrap: break-word;
     }
 
-    .bg-blue-700 {
+    html[data-rrui-scheme] .bg-blue-700 {
       background-color: var(--rrui-header-bg) !important;
     }
 
-    footer.bg-blue-500 {
+    html[data-rrui-scheme] footer.bg-blue-500 {
       background-color: var(--rrui-footer-bg) !important;
     }
 
-    body :where(.border) {
+    /* 明确高于 Tailwind 单类 (0,1,0) 的选择器权重，且严格排除深色独立模态框与心愿单浮层 */
+    html[data-rrui-scheme] body :is(.border, .border-b, .border-l, .border-gray-300, .border-gray-500):not(dialog *, .rrw-toolbar *) {
       border-color: var(--rrui-border);
     }
 
-    body :where(input[type="text"], input[type="search"], textarea, select):not(.rrw-search-input, .rrui-page-input, .rrui-dark-input) {
+    html[data-rrui-scheme] body :is(a[href^="/character/"].border.flex, div.container div.border.rounded-t-md, div.container div.border.rounded-b-md, div.container div.border.rounded-md, div.container code.border.whitespace-pre):not(dialog *) {
+      background-color: var(--rrui-surface);
+      color: var(--rrui-text);
+    }
+
+    html[data-rrui-scheme] body :is(input[type="text"], input[type="search"], input:not([type]), textarea, select):not(.rrw-search-input, .rrw-note-input, .rrui-page-input, .rrui-dark-input, dialog *) {
       background-color: var(--rrui-surface);
       border-color: var(--rrui-border);
       color: var(--rrui-text);
@@ -174,32 +170,116 @@
     }
 
     @media (min-width: 768px) {
-      body :where(input[type="text"], input[type="search"]):not(.rrw-search-input, .rrui-page-input, .rrui-dark-input) {
+      html[data-rrui-scheme] body :is(input[type="text"], input[type="search"], input:not([type])):not(.rrw-search-input, .rrw-note-input, .rrui-page-input, .rrui-dark-input, dialog *) {
         font-size: 14px;
       }
     }
 
-    body :where(.bg-white):not(header button) {
+    html[data-rrui-scheme] body .bg-white:not(.bg-blue-700 button, dialog *) {
       background-color: var(--rrui-surface);
       color: var(--rrui-text);
     }
 
-    body :where(.bg-gray-200) {
+    html[data-rrui-scheme="dark"] body .bg-blue-700 button.bg-white {
+      background-color: #172554;
+      border-color: rgba(147, 197, 253, 0.35);
+      color: #93c5fd;
+    }
+
+    html[data-rrui-scheme] body :is(.bg-gray-100, .bg-gray-200):not(dialog *) {
       background-color: var(--rrui-pill-bg);
       color: var(--rrui-pill-text);
     }
 
-    body :where(.text-gray-500, .text-gray-700, .text-gray-800) {
-      color: var(--rrui-text-muted);
+    html[data-rrui-scheme] body :is(.text-gray-800, .text-gray-900, .text-gray-950, .text-black, .text-slate-800, .text-slate-900, .text-zinc-800, .text-zinc-900, .text-neutral-800, .text-neutral-900, .text-stone-800, .text-stone-900):not(dialog *) {
+      color: var(--rrui-text);
     }
 
-    body :where(.hover\\:bg-gray-100:hover) {
+    html[data-rrui-scheme] body :is(.text-gray-500, .text-gray-600, .text-gray-700, .text-slate-500, .text-slate-600, .text-slate-700):not(dialog *) {
+      color: var(--rrui-text-secondary);
+    }
+
+    html[data-rrui-scheme] body .hover\\:bg-gray-100:not(dialog *):hover {
       background-color: var(--rrui-surface-muted);
       color: var(--rrui-text);
     }
 
-    body :where(.prose) {
+    html[data-rrui-scheme] body :is(.hover\\:text-gray-900, .hover\\:text-black):not(dialog *):hover {
       color: var(--rrui-text);
+    }
+
+    /* 保证蓝/红/绿/灰实心状态胶囊始终维持纯白高对比文字 */
+    html[data-rrui-scheme] body :is(.bg-blue-500, .bg-blue-700, .bg-red-500, .bg-red-700, .bg-green-700, .bg-gray-500, .bg-indigo-500).text-white {
+      color: #ffffff;
+    }
+
+    html[data-rrui-scheme="light"] body .prose {
+      --tw-prose-body: #1e293b;
+      --tw-prose-headings: #0f172a;
+      --tw-prose-lead: #334155;
+      --tw-prose-links: #1d4ed8;
+      --tw-prose-bold: #0f172a;
+      --tw-prose-counters: #475569;
+      --tw-prose-bullets: #64748b;
+      --tw-prose-hr: #cbd5e1;
+      --tw-prose-quotes: #0f172a;
+      --tw-prose-quote-borders: #cbd5e1;
+      --tw-prose-captions: #475569;
+      --tw-prose-code: #0f172a;
+      --tw-prose-th-borders: #cbd5e1;
+      --tw-prose-td-borders: #e2e8f0;
+      color: #1e293b;
+    }
+
+    html[data-rrui-scheme="dark"] body .prose {
+      --tw-prose-body: #e2e8f0;
+      --tw-prose-headings: #f8fafc;
+      --tw-prose-lead: #cbd5e1;
+      --tw-prose-links: #93c5fd;
+      --tw-prose-bold: #f8fafc;
+      --tw-prose-counters: #94a3b8;
+      --tw-prose-bullets: #64748b;
+      --tw-prose-hr: #334155;
+      --tw-prose-quotes: #f1f5f9;
+      --tw-prose-quote-borders: #475569;
+      --tw-prose-captions: #94a3b8;
+      --tw-prose-kbd: #f8fafc;
+      --tw-prose-code: #f1f5f9;
+      --tw-prose-pre-code: #e2e8f0;
+      --tw-prose-pre-bg: #0f172a;
+      --tw-prose-th-borders: #475569;
+      --tw-prose-td-borders: #334155;
+      color: #e2e8f0;
+    }
+
+    /* RisuRealm 详情页使用 <p class="... prose">{@html ...}</p>，SSR 时内部块级标签会被 HTML5 解析器弹出为 .prose 的兄弟节点 */
+    html[data-rrui-scheme="dark"] body div.container div.border.rounded-t-md .my-4.flex.flex-col :where(p, li, blockquote, th, td, dt, dd, figcaption, summary):not(.rrui-badge-row, .rrui-badge-row *, .rrui-ext-links-row, .rrui-ext-links-row *, .rrui-mute-author-btn, .text-gray-500) {
+      color: #e2e8f0;
+    }
+
+    html[data-rrui-scheme="dark"] body div.container div.border.rounded-t-md .my-4.flex.flex-col :where(h2, h3, h4, h5, h6, strong, b, th):not(.rrui-badge-row *, .rrui-ext-links-row *) {
+      color: #f8fafc;
+    }
+
+    html[data-rrui-scheme="dark"] body div.container div.border.rounded-t-md .my-4.flex.flex-col a:not([href^="/creator/"], .rrui-ext-link, .rrui-badge-row *) {
+      color: #93c5fd;
+    }
+
+    html[data-rrui-scheme="dark"] body div.container div.border.rounded-t-md .my-4.flex.flex-col :where(pre, code) {
+      background-color: #0f172a;
+      color: #e2e8f0;
+    }
+
+    html[data-rrui-scheme="light"] body div.container div.border.rounded-t-md .my-4.flex.flex-col :where(p, li, blockquote, th, td, dt, dd, figcaption, summary):not(.rrui-badge-row, .rrui-badge-row *, .rrui-ext-links-row, .rrui-ext-links-row *, .rrui-mute-author-btn, .text-gray-500) {
+      color: #1e293b;
+    }
+
+    html[data-rrui-scheme="light"] body div.container div.border.rounded-t-md .my-4.flex.flex-col :where(h2, h3, h4, h5, h6, strong, b, th):not(.rrui-badge-row *, .rrui-ext-links-row *) {
+      color: #0f172a;
+    }
+
+    html[data-rrui-scheme="light"] body div.container div.border.rounded-t-md .my-4.flex.flex-col a:not([href^="/creator/"], .rrui-ext-link, .rrui-badge-row *) {
+      color: #1d4ed8;
     }
 
     /* ==========================================================================
@@ -218,8 +298,13 @@
     }
 
     body :where(h1, h2, h3) {
+      color: var(--rrui-text);
       overflow-wrap: break-word;
       text-wrap: balance;
+    }
+
+    .bg-blue-700 h1 {
+      color: #ffffff !important;
     }
 
     body :where(h1.break-all, h2.break-all, span.break-all) {
@@ -312,8 +397,8 @@
        ========================================================================== */
     .rrui-nav-btn {
       align-items: center;
-      background: rgba(255, 255, 255, 0.15);
-      border: 1px solid rgba(255, 255, 255, 0.26);
+      background: rgba(255, 255, 255, 0.16);
+      border: 1px solid rgba(255, 255, 255, 0.3);
       border-radius: 999px;
       color: #fff;
       cursor: pointer;
@@ -326,7 +411,7 @@
     }
 
     .rrui-nav-btn:hover {
-      background: rgba(255, 255, 255, 0.25);
+      background: rgba(255, 255, 255, 0.26);
     }
 
     @media (pointer: coarse) {
@@ -341,7 +426,7 @@
       background: transparent;
       border: 0;
       border-radius: 999px;
-      color: var(--rrui-text-muted);
+      color: var(--rrui-text-secondary);
       cursor: pointer;
       display: inline-flex;
       font: 700 16px/1 system-ui, sans-serif;
@@ -382,7 +467,7 @@
     }
 
     .rrui-query-label {
-      color: var(--rrui-text-muted);
+      color: var(--rrui-text-secondary);
       font: 600 12px/1.2 system-ui, sans-serif;
       margin-right: 2px;
     }
@@ -390,7 +475,7 @@
     .rrui-query-chip {
       align-items: center;
       background: var(--rrui-primary-soft);
-      border: 1px solid rgba(59, 130, 246, 0.35);
+      border: 1px solid rgba(59, 130, 246, 0.38);
       border-radius: 999px;
       color: var(--rrui-text);
       display: inline-flex;
@@ -415,12 +500,12 @@
       font: 700 12px/1 system-ui, sans-serif;
       height: 20px;
       justify-content: center;
-      opacity: 0.8;
+      opacity: 0.85;
       padding: 0 3px;
     }
 
     .rrui-query-chip button:hover {
-      background: rgba(127, 127, 127, 0.2);
+      background: rgba(127, 127, 127, 0.22);
       opacity: 1;
     }
 
@@ -441,6 +526,10 @@
       font: 600 11px/1.2 system-ui, sans-serif;
       min-block-size: 26px;
       padding: 3px 9px;
+    }
+
+    .rrui-query-quick button:hover {
+      background: var(--rrui-surface);
     }
 
     /* ==========================================================================
@@ -508,7 +597,7 @@
     .rrui-nsfw-btn[aria-pressed="true"] {
       background: rgba(225, 29, 72, 0.14);
       border-color: #fb7185;
-      color: light-dark(#be123c, #fda4af);
+      color: var(--rrui-nsfw-fg);
     }
 
     .rrui-creator-toolbar {
@@ -542,12 +631,16 @@
       margin-top: 6px;
     }
 
+    .rrui-badge-row:empty {
+      display: none;
+    }
+
     .rrui-badge {
       align-items: center;
       background: var(--rrui-surface-muted);
       border: 1px solid var(--rrui-border);
       border-radius: 6px;
-      color: var(--rrui-text-muted);
+      color: var(--rrui-text-secondary);
       display: inline-flex;
       font: 600 11px/1.2 system-ui, -apple-system, sans-serif;
       gap: 3px;
@@ -557,45 +650,45 @@
 
     .rrui-badge--hot {
       background: rgba(249, 115, 22, 0.14);
-      border-color: rgba(249, 115, 22, 0.35);
-      color: light-dark(#c2410c, #fdba74);
+      border-color: rgba(249, 115, 22, 0.38);
+      color: var(--rrui-badge-hot-fg);
     }
 
     .rrui-badge--date {
-      background: rgba(100, 116, 139, 0.12);
-      border-color: rgba(100, 116, 139, 0.32);
-      color: light-dark(#334155, #cbd5e1);
+      background: rgba(100, 116, 139, 0.13);
+      border-color: rgba(100, 116, 139, 0.35);
+      color: var(--rrui-badge-date-fg);
     }
 
     .rrui-badge--updated {
       background: rgba(245, 158, 11, 0.16);
       border-color: rgba(245, 158, 11, 0.45);
-      color: light-dark(#b45309, #fcd34d);
+      color: var(--rrui-badge-updated-fg);
     }
 
     .rrui-badge--proton {
       background: rgba(109, 74, 255, 0.16);
       border-color: rgba(109, 74, 255, 0.5);
-      color: light-dark(#5b21b6, #c4b5fd);
+      color: var(--rrui-badge-proton-fg);
       font-weight: 700;
     }
 
     .rrui-badge--charx {
       background: rgba(168, 85, 247, 0.14);
-      border-color: rgba(168, 85, 247, 0.35);
-      color: light-dark(#7e22ce, #d8b4fe);
+      border-color: rgba(168, 85, 247, 0.38);
+      color: var(--rrui-badge-charx-fg);
     }
 
     .rrui-badge--lore {
       background: rgba(16, 185, 129, 0.14);
-      border-color: rgba(16, 185, 129, 0.35);
-      color: light-dark(#047857, #6ee7b7);
+      border-color: rgba(16, 185, 129, 0.38);
+      color: var(--rrui-badge-lore-fg);
     }
 
     .rrui-badge--asset {
       background: rgba(59, 130, 246, 0.14);
-      border-color: rgba(59, 130, 246, 0.35);
-      color: light-dark(#1d4ed8, #93c5fd);
+      border-color: rgba(59, 130, 246, 0.38);
+      color: var(--rrui-badge-asset-fg);
     }
 
     /* 封面左下角快捷操作组 (看原图 + 免进详情页一键下载) */
@@ -612,7 +705,7 @@
       align-items: center;
       appearance: none;
       backdrop-filter: blur(6px);
-      background: rgba(17, 24, 39, 0.78);
+      background: rgba(17, 24, 39, 0.8);
       border: 1px solid rgba(255, 255, 255, 0.28);
       border-radius: 999px;
       color: #fff;
@@ -624,6 +717,10 @@
       padding: 0;
       transition: transform 120ms ease, background-color 120ms ease;
       width: 30px;
+    }
+
+    .rrui-card-tool-btn[hidden] {
+      display: none !important;
     }
 
     @media (pointer: coarse) {
@@ -675,9 +772,9 @@
     .rrui-ext-link {
       align-items: center;
       background: rgba(14, 165, 233, 0.14);
-      border: 1px solid rgba(14, 165, 233, 0.38);
+      border: 1px solid rgba(14, 165, 233, 0.4);
       border-radius: 999px;
-      color: light-dark(#0369a1, #7dd3fc);
+      color: var(--rrui-ext-fg);
       cursor: pointer;
       display: inline-flex;
       font: 600 11px/1.2 system-ui, sans-serif;
@@ -689,36 +786,31 @@
     .rrui-ext-link--proton {
       background: rgba(109, 74, 255, 0.18);
       border: 1px solid rgba(109, 74, 255, 0.55);
-      box-shadow: 0 2px 8px rgba(109, 74, 255, 0.15);
-      color: light-dark(#5b21b6, #ddd6fe);
+      box-shadow: 0 2px 8px rgba(109, 74, 255, 0.14);
+      color: var(--rrui-ext-proton-fg);
       font-weight: 700;
     }
 
     .rrui-ext-link:hover {
-      filter: brightness(1.08);
+      filter: brightness(1.06);
       text-decoration: underline;
     }
 
-    /* Tag 胶囊旁边的 + (追加搜索) / ! (排除) 微型触控动作组 */
-    .rrui-tag-pill-wrap {
+    /* Tag 胶囊内联 + (追加搜索) / ! (排除) 微型动作组（绝不移动或重挂载 Svelte 原生 <a> 节点） */
+    a.rrui-tag-enhanced {
       align-items: center;
-      background: var(--rrui-pill-bg);
       border: 1px solid var(--rrui-border);
-      border-radius: 999px;
-      display: inline-flex;
-      margin-left: 6px;
-      margin-top: 6px;
+      display: inline-flex !important;
+      gap: 0;
       overflow: hidden;
-      position: relative;
-      z-index: 3;
+      padding: 3px 0 3px 9px !important;
+      text-decoration: none;
     }
 
-    .rrui-tag-pill-wrap > a {
-      background: transparent !important;
-      color: var(--rrui-pill-text) !important;
-      margin: 0 !important;
-      padding: 4px 7px 4px 9px !important;
-      text-decoration: none;
+    .rrui-tag-actions {
+      align-items: center;
+      display: inline-flex;
+      margin-left: 6px;
     }
 
     .rrui-tag-mini-btn {
@@ -726,26 +818,25 @@
       background: transparent;
       border: 0;
       border-left: 1px solid var(--rrui-border);
-      color: var(--rrui-text-muted);
+      color: var(--rrui-text-secondary);
       cursor: pointer;
       display: inline-flex;
       font: 700 12px/1 system-ui, sans-serif;
-      height: 100%;
       justify-content: center;
-      min-block-size: 24px;
-      min-inline-size: 22px;
+      min-block-size: 22px;
+      min-inline-size: 21px;
       padding: 0 5px;
     }
 
     @media (pointer: coarse) {
       .rrui-tag-mini-btn {
-        min-block-size: 30px;
-        min-inline-size: 28px;
+        min-block-size: 28px;
+        min-inline-size: 27px;
       }
     }
 
     .rrui-tag-mini-btn:hover {
-      background: var(--rrui-surface-muted);
+      background: var(--rrui-surface);
       color: var(--rrui-text);
     }
 
@@ -753,7 +844,7 @@
       background: transparent;
       border: 1px solid var(--rrui-border);
       border-radius: 999px;
-      color: var(--rrui-text-muted);
+      color: var(--rrui-text-secondary);
       cursor: pointer;
       font: 600 11px/1 system-ui, sans-serif;
       margin-left: 6px;
@@ -785,7 +876,7 @@
       background: var(--rrui-surface-elevated);
       border: 1px dashed var(--rrui-border);
       border-radius: 10px;
-      color: var(--rrui-text-muted);
+      color: var(--rrui-text-secondary);
       display: flex;
       flex-wrap: wrap;
       font: 600 12px/1.4 system-ui, sans-serif;
@@ -823,6 +914,16 @@
       min-block-size: 32px;
       padding: 5px 11px;
       text-decoration: none;
+    }
+
+    dialog.rrui-modal .rrui-btn:not(.rrui-btn--primary) {
+      background: rgba(255, 255, 255, 0.1);
+      border-color: rgba(255, 255, 255, 0.22);
+      color: #f8fafc;
+    }
+
+    dialog.rrui-modal .rrui-btn:not(.rrui-btn--primary):hover {
+      background: rgba(255, 255, 255, 0.18);
     }
 
     @media (pointer: coarse) {
@@ -904,6 +1005,7 @@
     }
 
     .rrui-modal-title {
+      color: #f9fafb !important;
       font: 700 16px/1.3 system-ui, sans-serif;
       margin: 0;
     }
@@ -1005,6 +1107,10 @@
       padding: 0 12px;
     }
 
+    .rrui-pager-form button:hover:not(:disabled) {
+      background: var(--rrui-surface-muted);
+    }
+
     .rrui-pager-form button:disabled {
       cursor: not-allowed;
       opacity: 0.45;
@@ -1019,6 +1125,7 @@
     }
 
     .rrui-pager-form input.rrui-page-input {
+      background: var(--rrui-surface);
       field-sizing: content;
       font-size: 16px;
       max-width: 120px;
@@ -1034,7 +1141,7 @@
     }
 
     .rrui-page-label {
-      color: var(--rrui-text-muted);
+      color: var(--rrui-text-secondary);
       font: 600 13px/1.2 system-ui, sans-serif;
     }
 
@@ -1061,11 +1168,11 @@
 
     .rrui-scroll-controls button {
       align-items: center;
-      background: var(--rrui-pill-bg);
+      background: var(--rrui-surface);
       border: 1px solid var(--rrui-border);
       border-radius: 999px;
       box-shadow: 0 8px 22px rgba(15, 23, 42, 0.22);
-      color: var(--rrui-pill-text);
+      color: var(--rrui-text);
       cursor: pointer;
       display: flex;
       font: 800 18px/1 system-ui, sans-serif;
@@ -1128,34 +1235,103 @@
   let toastTimer = null;
 
   injectStyle(css);
-  repairCurrentUrl();
 
-  ready(() => {
-    setupCrossTabSync();
+  onDomReady(() => {
+    // 1. 只读提取内联 SSR 卡片元数据（赶在 Svelte 4 水合移除内联 <script> 前读取，绝不修改任何 DOM）
+    syncColorSchemeMetaInHead();
     parseSsrInlineCardData();
-    ensureSkipLink();
-    ensureScrollControls();
-    runEnhancements();
-    updateScrollControls();
-    observe();
-    patchHistory();
+    setupCrossTabSync();
 
-    document.addEventListener('click', handleGlobalClick, true);
-    document.addEventListener('keydown', handleGlobalKeydown, true);
-    window.addEventListener('scroll', scheduleScrollControls, { passive: true });
-    window.addEventListener('resize', scheduleScrollControls, { passive: true });
-    window.addEventListener('popstate', scheduleEnhancements);
     if (window.matchMedia) {
-      window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', updateThemeButtonLabel);
+      window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+        applyThemeState();
+        updateThemeButtonLabel();
+      });
     }
+
+    // 2. 严格等待 SvelteKit 异步模块加载与 Svelte 4 水合挂载彻底完成后，再挂载 UI 增强节点
+    waitForSvelteHydration(() => {
+      hydrationCompleted = true;
+      syncColorSchemeMetaInHead();
+      ensureSkipLink();
+      ensureScrollControls();
+      runEnhancements();
+      updateScrollControls();
+      observe();
+      patchHistory();
+
+      document.addEventListener('click', handleGlobalClick, true);
+      document.addEventListener('keydown', handleGlobalKeydown, true);
+      window.addEventListener('scroll', scheduleScrollControls, { passive: true });
+      window.addEventListener('resize', scheduleScrollControls, { passive: true });
+      window.addEventListener('popstate', scheduleEnhancements);
+    });
   });
 
-  function ready(callback) {
-    if (document.body) {
+  function onDomReady(callback) {
+    if (document.readyState !== 'loading' && document.body) {
       callback();
       return;
     }
     document.addEventListener('DOMContentLoaded', callback, { once: true });
+  }
+
+  /**
+   * 检测 SvelteKit SSR 水合是否仍在进行中：
+   * RisuRealm 的 SSR HTML 在 `body > div[style*="display: contents"]` 末尾包含内联 `__sveltekit_*` 启动 `<script>`，
+   * 在 `document.head` 中包含 `<!-- HEAD_svelte-..._START -->` 注释锚点。
+   * Svelte 4 执行 `new S.root({ target, hydrate: true })` 时会在同步 `l()` 阶段认领原始 DOM 并移除该内联 `<script>` 与注释节点。
+   * 在它们被移除前严禁向 `<body>` 水合树插入任何节点，否则 Svelte 按标签顺序 `claim_element` 会误认领插件节点并卸载原站卡片网格！
+   */
+  function isSvelteHydrationPending() {
+    const kitRoot = document.querySelector('body > div[style*="display: contents"]');
+    if (!kitRoot) return false;
+    const hasInlineBootScript = Array.from(kitRoot.children).some(
+      (el) => el.tagName === 'SCRIPT' && !el.src && (el.textContent || '').includes('__sveltekit_')
+    );
+    if (hasInlineBootScript) return true;
+
+    if (document.head) {
+      for (let node = document.head.firstChild; node; node = node.nextSibling) {
+        if (node.nodeType === 8 && /HEAD_svelte-[a-z0-9]+_START/.test(node.nodeValue || '')) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  function waitForSvelteHydration(onHydrated) {
+    if (!isSvelteHydrationPending()) {
+      requestAnimationFrame(onHydrated);
+      return;
+    }
+
+    let settled = false;
+    let obs = null;
+    let fallbackTimer = null;
+
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      if (obs) obs.disconnect();
+      if (fallbackTimer) clearTimeout(fallbackTimer);
+      requestAnimationFrame(onHydrated);
+    };
+
+    obs = new MutationObserver(() => {
+      if (!isSvelteHydrationPending()) finish();
+    });
+
+    const kitRoot = document.querySelector('body > div[style*="display: contents"]');
+    if (kitRoot) obs.observe(kitRoot, { childList: true });
+    if (document.head) obs.observe(document.head, { childList: true });
+
+    const armFallback = () => {
+      fallbackTimer = setTimeout(finish, 4000);
+    };
+    if (document.readyState === 'complete') armFallback();
+    else window.addEventListener('load', armFallback, { once: true });
   }
 
   function injectStyle(text) {
@@ -1173,6 +1349,7 @@
   }
 
   function showToast(msg) {
+    if (!document.body) return;
     let node = document.querySelector('.rrui-toast');
     if (!node) {
       node = document.createElement('div');
@@ -1188,21 +1365,55 @@
     }, 2200);
   }
 
+  /**
+   * 优先通过 SvelteKit 原生路由拦截做无刷新 SPA 跳转；若需携带新 Cookie（如 NSFW 开关）或未被拦截则安全回退至 location.href
+   */
+  function spaNavigate(targetHref, options = {}) {
+    if (options.forceReload || !document.body || !hydrationCompleted) {
+      location.href = targetHref;
+      return;
+    }
+    try {
+      const targetUrl = new URL(targetHref, location.origin);
+      if (targetUrl.href === location.href) return;
+      const a = document.createElement('a');
+      a.href = targetUrl.pathname + targetUrl.search + targetUrl.hash;
+      a.style.display = 'none';
+      document.body.append(a);
+      const evt = new MouseEvent('click', {
+        bubbles: true,
+        button: 0,
+        buttons: 1,
+        cancelable: true,
+        view: window,
+      });
+      a.dispatchEvent(evt);
+      a.remove();
+      if (!evt.defaultPrevented) {
+        location.href = targetUrl.href;
+      }
+    } catch (_) {
+      location.href = targetHref;
+    }
+  }
+
   /* ==========================================================================
      1. 极速预连接 (修复连接池不匹配) & 原站硬编码下载文件名修复
      ========================================================================== */
 
   function injectNoCorsPreconnect(origin) {
-    // 重要：普通 <img src="..."> 走 No-CORS 连接池，切勿设置 crossOrigin="anonymous"，否则连接无法复用
-    if (document.querySelector(`link[rel="preconnect"][href="${origin}"]`)) return;
-    const link = document.createElement('link');
-    link.rel = 'preconnect';
-    link.href = origin;
-    (document.head || document.documentElement).append(link);
+    const attach = () => {
+      if (!document.head || document.head.querySelector(`link[rel="preconnect"][href="${origin}"]`)) return;
+      const link = document.createElement('link');
+      link.rel = 'preconnect';
+      link.href = origin;
+      document.head.append(link);
+    };
+    if (document.head) attach();
+    else document.addEventListener('DOMContentLoaded', attach, { once: true });
   }
 
   function fixHardcodedV2PngDownloadFilename() {
-    // 修复原站 7.C2gBGQXU.js 中 Download as V2 PNG (Pure) 硬编码 u.download = "charactercard.png" 的问题
     const origClick = HTMLAnchorElement.prototype.click;
     HTMLAnchorElement.prototype.click = function patchedAnchorClick() {
       try {
@@ -1254,9 +1465,17 @@
     });
   }
 
-  /**
-   * 破译 RisuRealm `date` 字段：单位为 Unix 纪元分钟数 (`Math.floor(Date.now() / 60000)`)
-   */
+  function notifyMetaUpdated() {
+    window.dispatchEvent(new CustomEvent('rrui:meta-updated'));
+    if (pageWin && pageWin !== window && typeof pageWin.dispatchEvent === 'function') {
+      try {
+        pageWin.dispatchEvent(new CustomEvent('rrui:meta-updated'));
+      } catch (_) {
+        // Ignore
+      }
+    }
+  }
+
   function decodeRealmEpochMinutes(epochMin) {
     const n = Number(epochMin || 0);
     if (!Number.isFinite(n) || n <= 20000000) return null;
@@ -1285,9 +1504,6 @@
     return { full, ms, shortLabel, ymd };
   }
 
-  /**
-   * 从卡片简介中识别作者手写的最新更新日志日期（支持 2026-12-08 / 2026.12.08 / 20261208 / 26.12.08 / 25/01/2025 等常见韩英日格式）
-   */
   function parseLatestChangelogDate(desc) {
     if (!desc) return '';
     const text = String(desc);
@@ -1298,24 +1514,19 @@
       if (year < 2023 || year > 2030) return;
       if (m < 1 || m > 12 || d < 1 || d > 31) return;
       const ymd = `${year}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-      // 忽略明显超前当前时间超过 2 天的虚构世界观年份
       if (new Date(`${ymd}T00:00:00`).getTime() > Date.now() + 2 * 86400000) return;
       candidates.push(ymd);
     };
 
-    // 1. YYYY-MM-DD / YYYY.MM.DD / YYYY/MM/DD
     for (const m of text.matchAll(/\b(202[3-9])[./-](\d{1,2})[./-](\d{1,2})\b/g)) {
       pushIfValid(Number(m[1]), Number(m[2]), Number(m[3]));
     }
-    // 2. 紧凑 8 位日期 YYYYMMDD (如 20261205)
     for (const m of text.matchAll(/\b(202[3-9])(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])\b/g)) {
       pushIfValid(Number(m[1]), Number(m[2]), Number(m[3]));
     }
-    // 3. 韩文作者常用的两位年份 YY.MM.DD / YY-MM-DD (如 26.12.08)
     for (const m of text.matchAll(/(?:^|[\s([*-])(2[4-9])[.-](0[1-9]|1[0-2])[.-](0[1-9]|[12]\d|3[01])(?=$|[\s)\]*:-])/gm)) {
       pushIfValid(Number(m[1]), Number(m[2]), Number(m[3]));
     }
-    // 4. 欧美格式 DD/MM/YYYY
     for (const m of text.matchAll(/\b(0?[1-9]|[12]\d|3[01])\/(0?[1-9]|1[0-2])\/(202[3-9])\b/g)) {
       pushIfValid(Number(m[3]), Number(m[2]), Number(m[1]));
     }
@@ -1387,7 +1598,7 @@
       }
     });
     if (cardMetaMap.size) {
-      window.dispatchEvent(new CustomEvent('rrui:meta-updated'));
+      notifyMetaUpdated();
     }
   }
 
@@ -1422,32 +1633,33 @@
       if (root.card) storeCardMeta(root.card);
       if (Array.isArray(root.characterResult)) root.characterResult.forEach(storeCardMeta);
     });
-    window.dispatchEvent(new CustomEvent('rrui:meta-updated'));
-    scheduleEnhancements();
+    notifyMetaUpdated();
+    if (hydrationCompleted) scheduleEnhancements();
   }
 
   function hookSvelteDataFetch() {
-    const targetWin = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-    if (!targetWin.fetch || targetWin.fetch.__rruiHooked) return;
-    const origFetch = targetWin.fetch;
-    const wrappedFetch = async function (...args) {
-      const response = await origFetch.apply(this, args);
-      try {
-        const reqUrl = typeof args[0] === 'string' ? args[0] : (args[0] && args[0].url) || '';
-        if (reqUrl.includes('__data.json')) {
-          response.clone().json().then(ingestSvelteDataJson).catch(() => {});
+    [pageWin, window].forEach((win) => {
+      if (!win || !win.fetch || win.fetch.__rruiHooked) return;
+      const origFetch = win.fetch;
+      const wrappedFetch = async function (...args) {
+        const response = await origFetch.apply(this, args);
+        try {
+          const reqUrl = typeof args[0] === 'string' ? args[0] : (args[0] && args[0].url) || '';
+          if (reqUrl.includes('__data.json')) {
+            response.clone().json().then(ingestSvelteDataJson).catch(() => {});
+          }
+        } catch (_) {
+          // Ignore
         }
+        return response;
+      };
+      wrappedFetch.__rruiHooked = true;
+      try {
+        win.fetch = wrappedFetch;
       } catch (_) {
-        // Ignore
+        // Ignore read-only fetch
       }
-      return response;
-    };
-    wrappedFetch.__rruiHooked = true;
-    try {
-      targetWin.fetch = wrappedFetch;
-    } catch (_) {
-      // Ignore read-only fetch
-    }
+    });
   }
 
   /* ==========================================================================
@@ -1457,11 +1669,17 @@
   function setupCrossTabSync() {
     if (typeof GM_addValueChangeListener === 'function') {
       try {
+        GM_addValueChangeListener(THEME_STORAGE_KEY, (_k, _o, newVal, remote) => {
+          if (!remote) return;
+          activeThemeMode = newVal === 'light' || newVal === 'dark' ? newVal : 'system';
+          applyThemeState(activeThemeMode);
+          updateThemeButtonLabel();
+        });
         GM_addValueChangeListener(BLOCKLIST_KEY, (_k, _o, newVal, remote) => {
           if (!remote) return;
           blocklist = normalizeBlocklist(newVal);
           updateBlockNavButton();
-          scheduleEnhancements();
+          if (hydrationCompleted) scheduleEnhancements();
           if (blockDialog && blockDialog.open) renderBlockDialogBody();
         });
       } catch (_) {
@@ -1478,10 +1696,10 @@
           if (data.type === 'blocklist') {
             blocklist = readBlocklist();
             updateBlockNavButton();
-            scheduleEnhancements();
+            if (hydrationCompleted) scheduleEnhancements();
             if (blockDialog && blockDialog.open) renderBlockDialogBody();
           } else if (data.type === 'theme') {
-            applyStoredThemeToMeta(ensureColorSchemeMeta());
+            applyThemeState();
             updateThemeButtonLabel();
           }
         });
@@ -1492,12 +1710,12 @@
 
     window.addEventListener('storage', (event) => {
       if (event.key === THEME_STORAGE_KEY) {
-        applyStoredThemeToMeta(ensureColorSchemeMeta());
+        applyThemeState();
         updateThemeButtonLabel();
       } else if (event.key === BLOCKLIST_KEY) {
         blocklist = readBlocklist();
         updateBlockNavButton();
-        scheduleEnhancements();
+        if (hydrationCompleted) scheduleEnhancements();
         if (blockDialog && blockDialog.open) renderBlockDialogBody();
       }
     });
@@ -1564,7 +1782,7 @@
     }
     broadcastSync('blocklist');
     updateBlockNavButton();
-    scheduleEnhancements();
+    if (hydrationCompleted) scheduleEnhancements();
     if (blockDialog && blockDialog.open) renderBlockDialogBody();
   }
 
@@ -1585,41 +1803,79 @@
     writeBlocklist(latest);
   }
 
-  function ensureColorSchemeMeta() {
-    let meta = document.querySelector('meta[name="color-scheme"]');
+  function readStoredTheme() {
+    try {
+      if (typeof GM_getValue === 'function') {
+        const gmVal = GM_getValue(THEME_STORAGE_KEY, null);
+        if (gmVal === 'light' || gmVal === 'dark' || gmVal === 'system') {
+          activeThemeMode = gmVal;
+          return gmVal;
+        }
+      }
+    } catch (_) {
+      // Fall through
+    }
+    try {
+      const val = localStorage.getItem(THEME_STORAGE_KEY);
+      if (val === 'light' || val === 'dark') {
+        activeThemeMode = val;
+        return val;
+      }
+    } catch (_) {
+      if (activeThemeMode === 'light' || activeThemeMode === 'dark') return activeThemeMode;
+    }
+    return activeThemeMode || 'system';
+  }
+
+  function resolveEffectiveScheme(mode) {
+    if (mode === 'light') return 'light';
+    if (mode === 'dark') return 'dark';
+    const sysDark = Boolean(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    return sysDark ? 'dark' : 'light';
+  }
+
+  function applyThemeState(explicitMode) {
+    const mode = explicitMode || readStoredTheme();
+    activeThemeMode = mode;
+    const scheme = resolveEffectiveScheme(mode);
+    const root = document.documentElement;
+    if (root) {
+      root.setAttribute('data-rrui-theme', mode);
+      root.setAttribute('data-rrui-scheme', scheme);
+    }
+    syncColorSchemeMetaInHead(scheme);
+    syncDetailInlineDarkContrast(scheme);
+  }
+
+  function syncColorSchemeMetaInHead(explicitScheme) {
+    if (!document.head) return;
+    const scheme = explicitScheme || resolveEffectiveScheme(readStoredTheme());
+    document.querySelectorAll('html > meta[name="color-scheme"]').forEach((m) => m.remove());
+    let meta = document.head.querySelector('meta[name="color-scheme"]');
     if (!meta) {
       meta = document.createElement('meta');
       meta.name = 'color-scheme';
-      meta.content = 'light dark';
-      (document.head || document.documentElement).prepend(meta);
+      document.head.prepend(meta);
     }
-    return meta;
-  }
-
-  function readStoredTheme() {
-    try {
-      const val = localStorage.getItem(THEME_STORAGE_KEY);
-      return val === 'light' || val === 'dark' ? val : 'system';
-    } catch (_) {
-      return 'system';
-    }
+    if (meta.content !== scheme) meta.content = scheme;
   }
 
   function writeStoredTheme(mode) {
+    activeThemeMode = mode;
+    try {
+      if (typeof GM_setValue === 'function') GM_setValue(THEME_STORAGE_KEY, mode);
+    } catch (_) {
+      // Ignore
+    }
     try {
       if (mode === 'light' || mode === 'dark') localStorage.setItem(THEME_STORAGE_KEY, mode);
       else localStorage.removeItem(THEME_STORAGE_KEY);
     } catch (_) {
       // Ignore
     }
-    applyStoredThemeToMeta(ensureColorSchemeMeta(), mode);
+    applyThemeState(mode);
     updateThemeButtonLabel();
     broadcastSync('theme');
-  }
-
-  function applyStoredThemeToMeta(meta, explicitMode) {
-    const mode = explicitMode || readStoredTheme();
-    meta.content = mode === 'light' ? 'light' : mode === 'dark' ? 'dark' : 'light dark';
   }
 
   function cycleTheme() {
@@ -1671,7 +1927,7 @@
   function updateThemeButtonLabel() {
     if (!themeButton) return;
     const mode = readStoredTheme();
-    const sysDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+    const sysDark = Boolean(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
     let text = '';
     let labelText = '';
     if (mode === 'dark') {
@@ -1712,11 +1968,14 @@
 
     const divider = filterRow.querySelector('div.border-l');
     const nativeNsfwBtn = Array.from(filterRow.children).find((el) => (
-      el.tagName === 'BUTTON' && ['NSFW', 'SFW'].includes((el.textContent || '').trim())
+      el.tagName === 'BUTTON'
+      && el !== nsfwQuickBtn
+      && ['NSFW', 'SFW'].includes((el.textContent || '').trim())
     ));
     const nativeSortBtn = Array.from(filterRow.children).find((el) => (
       el.tagName === 'BUTTON'
       && el !== nativeNsfwBtn
+      && el !== nsfwQuickBtn
       && (el.compareDocumentPosition(divider) & Node.DOCUMENT_POSITION_FOLLOWING)
     ));
 
@@ -1726,8 +1985,7 @@
     const url = new URL(location.href);
     const nsfwActive = url.searchParams.get('nsfw') === 'true';
 
-    // 免去 /account 页面：直接一键写 Cookie: nsfw=true 并切换 URL ?nsfw=true
-    if (!nsfwQuickBtn || !nsfwQuickBtn.isConnected) {
+    if (!nsfwQuickBtn || !nsfwQuickBtn.isConnected || !nsfwQuickBtn.classList.contains('rrui-nsfw-btn')) {
       nsfwQuickBtn = document.createElement('button');
       nsfwQuickBtn.type = 'button';
       nsfwQuickBtn.className = 'rrui-nsfw-btn';
@@ -1743,9 +2001,9 @@
         } else {
           cur.searchParams.delete('nsfw');
         }
-        cur.searchParams.set('page', '1');
+        cur.searchParams.delete('page');
         normalizeListQuery(cur);
-        location.href = cur.href;
+        spaNavigate(cur.href, { forceReload: true });
       });
       filterRow.insertBefore(nsfwQuickBtn, divider);
     }
@@ -1753,7 +2011,7 @@
     nsfwQuickBtn.setAttribute('aria-pressed', String(nsfwActive));
     nsfwQuickBtn.title = nsfwActive ? '当前显示 NSFW 内容，点击切回 SFW' : '当前仅显示 SFW，点击一键开启 NSFW';
 
-    if (!sortGroup || !sortGroup.isConnected) {
+    if (!sortGroup || !sortGroup.isConnected || !sortGroup.classList.contains('rrui-sort-group')) {
       sortGroup = document.createElement('div');
       sortGroup.className = 'rrui-sort-group';
       sortGroup.setAttribute('role', 'group');
@@ -1787,9 +2045,9 @@
       btn.addEventListener('click', () => {
         const nextUrl = new URL(location.href);
         nextUrl.searchParams.set('sort', opt.key);
-        nextUrl.searchParams.set('page', '1');
+        nextUrl.searchParams.delete('page');
         normalizeListQuery(nextUrl);
-        location.href = nextUrl.href;
+        spaNavigate(nextUrl.href);
       });
       sortGroup.append(btn);
     });
@@ -1814,7 +2072,7 @@
       if (!el.dataset.rruiOrigIdx) el.dataset.rruiOrigIdx = String(idx);
     });
 
-    if (!creatorToolbar || !creatorToolbar.isConnected) {
+    if (!creatorToolbar || !creatorToolbar.isConnected || !creatorToolbar.classList.contains('rrui-creator-toolbar')) {
       creatorToolbar = document.createElement('div');
       creatorToolbar.className = 'rrui-creator-toolbar';
       projectsHeading.insertAdjacentElement('afterend', creatorToolbar);
@@ -1885,7 +2143,6 @@
       return Number(a.dataset.rruiOrigIdx || 0) - Number(b.dataset.rruiOrigIdx || 0);
     });
 
-    // 仅在顺序确实变化时移动节点，避免触发多余 MutationObserver
     let orderDiff = false;
     for (let i = 0; i < sorted.length; i += 1) {
       if (grid.children[i] !== sorted[i]) {
@@ -1910,9 +2167,8 @@
     if (cleaned.length) {
       url.searchParams.set('q', cleaned.join(' ').slice(0, 200));
     }
-    url.searchParams.set('page', '1');
     normalizeListQuery(url);
-    location.href = url.href;
+    spaNavigate(url.href);
   }
 
   function modifySearchToken(tokenToApply, mode) {
@@ -1938,12 +2194,12 @@
     const filterRow = Array.from(document.querySelectorAll('div.flex.w-full.flex-wrap.mt-2'))
       .find((row) => row.querySelector('div.border-l'));
     if (!isListPage() || !filterRow) {
-      if (queryBar) queryBar.remove();
+      if (queryBar && queryBar.classList.contains('rrui-query-bar')) queryBar.remove();
       queryBar = null;
       return;
     }
 
-    if (!queryBar || !queryBar.isConnected) {
+    if (!queryBar || !queryBar.isConnected || !queryBar.classList.contains('rrui-query-bar')) {
       queryBar = document.createElement('div');
       queryBar.className = 'rrui-query-bar';
       filterRow.insertAdjacentElement('afterend', queryBar);
@@ -2030,7 +2286,22 @@
 
   /* ==========================================================================
      6. 卡片增强：上传日/更新日志日双显、Proton Drive 醒目标注、展开全文与图片零延迟优化
+     完美兼容 Svelte 4 非 Key 列表在 SPA 筛选/翻页时的原地节点复用 (u[f].p)
      ========================================================================== */
+
+  function extractTagFromAnchor(anchor) {
+    if (!anchor) return '';
+    try {
+      const u = new URL(anchor.getAttribute('href') || anchor.href || '', location.origin);
+      const q = (u.searchParams.get('q') || '').trim();
+      if (/^tag:/i.test(q)) return q.replace(/^tag:/i, '').trim();
+    } catch (_) {
+      // Fallback below
+    }
+    const first = anchor.firstChild;
+    if (first && first.nodeType === 3) return (first.nodeValue || '').trim();
+    return (anchor.textContent || '').replace(/\+!$/, '').trim();
+  }
 
   function friendlyHostInfo(rawUrl) {
     try {
@@ -2079,13 +2350,12 @@
     const upLabel = (meta && meta.uploadDateInfo && meta.uploadDateInfo.shortLabel) || '';
     const upFull = (meta && meta.uploadDateInfo && meta.uploadDateInfo.full) || '';
     const logDate = (meta && meta.changelogDate) || '';
-    const sig = `${meta ? `${meta.download}|${upLabel}|${logDate}|${protonCount}|${meta.type}|${meta.haslore}|${meta.hasAsset}|${meta.hasEmotion}|${meta.license}` : `dom-proton:${protonCount}`}`;
+    const sig = `${meta ? `${meta.id}|${meta.download}|${upLabel}|${logDate}|${protonCount}|${meta.type}|${meta.haslore}|${meta.hasAsset}|${meta.hasEmotion}|${meta.license}` : `dom-proton:${protonCount}`}`;
 
     if (badgeRow.dataset.rruiSig === sig) return;
     badgeRow.dataset.rruiSig = sig;
     badgeRow.innerHTML = '';
 
-    // 1. 醒目 Proton Drive 标注（最高优先级置顶展示）
     if (protonCount > 0) {
       badgeRow.append(makeBadge(
         protonCount > 1 ? `🌩️ Proton 盘 ×${protonCount}` : '🌩️ 含 Proton 盘',
@@ -2096,7 +2366,6 @@
 
     if (!meta) return;
 
-    // 2. 上传日期 & 简介更新日志日期双显
     if (upLabel) {
       badgeRow.append(makeBadge(`📅 ${upLabel}`, 'rrui-badge--date', `服务器上传时间: ${upFull}`));
     }
@@ -2104,7 +2373,6 @@
       badgeRow.append(makeBadge(`📝 更: ${logDate}`, 'rrui-badge--updated', `从作者简介识别到的更新日期: ${logDate}（上传于 ${upYmd || '未知'}）`));
     }
 
-    // 3. 下载量与基础属性布尔标记
     if (meta.download) badgeRow.append(makeBadge(`🔥 ${meta.download}`, 'rrui-badge--hot', '累计下载热度'));
     if (meta.type === 'charx') badgeRow.append(makeBadge('📦 CharX', 'rrui-badge--charx', 'CharX 多资产角色卡格式'));
     else if (meta.type === 'preset') badgeRow.append(makeBadge('⚙️ Preset', '', '预设文件'));
@@ -2116,61 +2384,102 @@
     if (meta.license) badgeRow.append(makeBadge(shortLicense(meta.license), '', `授权协议: ${meta.license}`));
   }
 
-  function enhanceCardsAndTags() {
-    const isDetail = Boolean(currentDetailPath());
-
-    // 为所有 Tag 胶囊包裹 + (追加) / ! (排除) 触控按钮
+  function enhanceTagAnchorsInPlace() {
+    // 绝不将 <a> 移出原父容器（防止破坏 Svelte 4 {#each tags} 的锚点引用），直接在 <a> 末尾内联追加动作组，并在点击时实时从 href 解析当前 Tag
     document.querySelectorAll('a[href*="/?q=tag%3A"], a[href*="/?q=tag:"]').forEach((tagLink) => {
-      if (tagLink.dataset.rruiTagWrapped === '1') return;
-      const tagName = (tagLink.textContent || '').trim();
+      const tagName = extractTagFromAnchor(tagLink);
       if (!tagName) return;
-      tagLink.dataset.rruiTagWrapped = '1';
 
-      const wrap = document.createElement('span');
-      wrap.className = 'rrui-tag-pill-wrap';
-      tagLink.parentNode.insertBefore(wrap, tagLink);
-      wrap.append(tagLink);
+      tagLink.classList.add('rrui-tag-enhanced');
+      let actions = tagLink.querySelector(':scope > .rrui-tag-actions');
+      if (!actions) {
+        actions = document.createElement('span');
+        actions.className = 'rrui-tag-actions';
 
-      tagLink.addEventListener('click', (e) => {
-        if (e.shiftKey) {
-          e.preventDefault();
-          e.stopPropagation();
-          modifySearchToken(`tag:${tagName}`, 'append');
-        } else if (e.altKey) {
-          e.preventDefault();
-          e.stopPropagation();
-          modifySearchToken(`tag:${tagName}`, 'exclude');
-        }
-      }, true);
+        const addBtn = document.createElement('button');
+        addBtn.type = 'button';
+        addBtn.className = 'rrui-tag-mini-btn';
+        addBtn.dataset.rruiTagOp = 'append';
+        addBtn.textContent = '+';
 
-      const addBtn = document.createElement('button');
-      addBtn.type = 'button';
-      addBtn.className = 'rrui-tag-mini-btn';
-      addBtn.textContent = '+';
-      addBtn.title = `追加 tag:${tagName} 到当前搜索`;
-      addBtn.setAttribute('aria-label', addBtn.title);
-      addBtn.addEventListener('click', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        modifySearchToken(`tag:${tagName}`, 'append');
-      });
+        const excBtn = document.createElement('button');
+        excBtn.type = 'button';
+        excBtn.className = 'rrui-tag-mini-btn';
+        excBtn.dataset.rruiTagOp = 'exclude';
+        excBtn.textContent = '!';
 
-      const excBtn = document.createElement('button');
-      excBtn.type = 'button';
-      excBtn.className = 'rrui-tag-mini-btn';
-      excBtn.textContent = '!';
-      excBtn.title = `排除 !tag:${tagName}`;
-      excBtn.setAttribute('aria-label', excBtn.title);
-      excBtn.addEventListener('click', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        modifySearchToken(`tag:${tagName}`, 'exclude');
-      });
+        actions.append(addBtn, excBtn);
+        tagLink.append(actions);
+      }
 
-      wrap.append(addBtn, excBtn);
+      const [addB, excB] = actions.children;
+      if (addB) {
+        addB.title = `追加 tag:${tagName} 到当前搜索`;
+        addB.setAttribute('aria-label', addB.title);
+      }
+      if (excB) {
+        excB.title = `排除 !tag:${tagName}`;
+        excB.setAttribute('aria-label', excB.title);
+      }
     });
+  }
 
-    if (isDetail) {
+  function readLiveCardContext(card) {
+    const href = card.getAttribute('href') || '';
+    const idMatch = href.match(/\/character\/([^/?#]+)/);
+    const cardId = idMatch ? idMatch[1] : '';
+    const meta = cardId ? cardMetaMap.get(cardId) : null;
+    const heading = card.querySelector('h2, h3');
+    const domTitle = heading ? (heading.textContent || '').trim() : '';
+    const authorSpan = Array.from(card.querySelectorAll('span')).find((s) => /^By\s+/i.test((s.textContent || '').trim()));
+    const domAuthor = authorSpan
+      ? (authorSpan.textContent || '').replace(/^By\s+/i, '').replace(/屏蔽$/, '').trim()
+      : '';
+    const imgBox = card.querySelector('div.relative');
+    const img = imgBox ? imgBox.querySelector('img') : card.querySelector('img');
+    return { authorSpan, cardId, domAuthor, domTitle, heading, img, imgBox, meta };
+  }
+
+  function syncExtLinksRow(container, anchorEl, position, urls) {
+    let linkRow = container.querySelector(':scope > .rrui-ext-links');
+    if (!urls.length) {
+      if (linkRow) linkRow.remove();
+      return;
+    }
+    const sortedUrls = [...urls].sort((a, b) => Number(b.includes('drive.proton.me')) - Number(a.includes('drive.proton.me')));
+    const sig = sortedUrls.join('|');
+    if (!linkRow) {
+      linkRow = document.createElement('div');
+      linkRow.className = 'rrui-ext-links';
+      anchorEl.insertAdjacentElement(position, linkRow);
+    } else if (position === 'afterend' && anchorEl.nextElementSibling !== linkRow) {
+      anchorEl.insertAdjacentElement('afterend', linkRow);
+    }
+    if (linkRow.dataset.rruiUrls === sig) return;
+    linkRow.dataset.rruiUrls = sig;
+    linkRow.innerHTML = '';
+
+    sortedUrls.forEach((u) => {
+      const info = friendlyHostInfo(u);
+      const a = document.createElement('a');
+      a.className = `rrui-ext-link${info.isProton ? ' rrui-ext-link--proton' : ''}`;
+      a.href = u;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.textContent = info.label;
+      a.title = u;
+      a.addEventListener('click', (e) => e.stopPropagation());
+      linkRow.append(a);
+    });
+  }
+
+  function enhanceCardsAndTags() {
+    enhanceTagAnchorsInPlace();
+
+    if (currentDetailPath()) {
+      if (blockedBanner && blockedBanner.classList.contains('rrui-blocked-banner')) blockedBanner.remove();
+      blockedBanner = null;
+      enhanceCreatorPage();
       enhanceDetailPage();
       return;
     }
@@ -2179,83 +2488,91 @@
     let blockedCount = 0;
 
     cards.forEach((card, index) => {
-      const href = card.getAttribute('href') || '';
-      const idMatch = href.match(/\/character\/([^/?#]+)/);
-      const cardId = idMatch ? idMatch[1] : '';
-      const meta = cardId ? cardMetaMap.get(cardId) : null;
+      const { authorSpan, cardId, domAuthor, domTitle, heading, img, imgBox, meta } = readLiveCardContext(card);
+      const domTags = Array.from(card.querySelectorAll('a[href*="tag%3A"], a[href*="tag:"]'))
+        .map(extractTagFromAnchor)
+        .filter(Boolean);
 
-      const heading = card.querySelector('h2, h3');
-      const domTitle = heading ? (heading.textContent || '').trim() : '';
-      const authorSpan = Array.from(card.querySelectorAll('span')).find((s) => /^By\s+/i.test((s.textContent || '').trim()));
-      const domAuthor = authorSpan
-        ? (authorSpan.textContent || '').replace(/^By\s+/i, '').replace(/屏蔽$/, '').trim()
-        : '';
-      const domTags = Array.from(card.querySelectorAll('a[href*="tag%3A"], a[href*="tag:"]')).map((a) => (a.textContent || '').trim());
+      // 当 Svelte 原地复用卡片槽位切换到新卡时，重置展开状态
+      const prevCardId = card.dataset.rruiCardId || '';
+      const cardSlotChanged = prevCardId !== cardId;
+      card.dataset.rruiCardId = cardId;
 
       // 1. 黑名单规则检查
       const blockReason = checkCardBlocked(meta, domTitle, domAuthor, domTags);
       card.classList.toggle('rrui-blocked-card', Boolean(blockReason));
       if (blockReason) blockedCount += 1;
 
-      // 2. 图片全速并发预载（不设 loading="lazy"，不设 content-visibility: auto，仅加 decoding="async" 防解码掉帧）
-      const imgBox = card.querySelector('div.relative');
-      const img = imgBox ? imgBox.querySelector('img') : card.querySelector('img');
+      // 2. 图片全速并发预载（无 lazy、无 content-visibility: auto，仅 async 解码防卡顿）
       if (img && img.dataset.rruiImgOpt !== '1') {
         img.dataset.rruiImgOpt = '1';
         img.decoding = 'async';
         if (index < 3) img.setAttribute('fetchpriority', 'high');
       }
 
-      if (imgBox && !imgBox.querySelector('.rrui-card-tools')) {
-        const tools = document.createElement('div');
-        tools.className = 'rrui-card-tools';
+      if (imgBox) {
+        let tools = imgBox.querySelector(':scope > .rrui-card-tools');
+        if (!tools) {
+          tools = document.createElement('div');
+          tools.className = 'rrui-card-tools';
 
-        if (img && img.src) {
           const zoomBtn = document.createElement('button');
           zoomBtn.type = 'button';
           zoomBtn.className = 'rrui-card-tool-btn';
+          zoomBtn.dataset.rruiTool = 'zoom';
           zoomBtn.textContent = '🔍';
           zoomBtn.title = '查看高清完整封面原图';
           zoomBtn.setAttribute('aria-label', zoomBtn.title);
           zoomBtn.addEventListener('click', (e) => {
             e.preventDefault();
             e.stopPropagation();
-            openLightbox(img.currentSrc || img.src, domTitle || 'Cover');
+            const ctx = readLiveCardContext(card);
+            const src = ctx.img && (ctx.img.currentSrc || ctx.img.src);
+            if (src) openLightbox(src, ctx.domTitle || (ctx.meta && ctx.meta.name) || 'Cover');
           });
-          tools.append(zoomBtn);
-        }
 
-        if (cardId && (!meta || meta.license !== 'private')) {
           const dlBtn = document.createElement('button');
           dlBtn.type = 'button';
           dlBtn.className = 'rrui-card-tool-btn';
+          dlBtn.dataset.rruiTool = 'download';
           dlBtn.textContent = '⬇';
           dlBtn.title = '免进详情页直接下载';
           dlBtn.setAttribute('aria-label', dlBtn.title);
           dlBtn.addEventListener('click', (e) => {
             e.preventDefault();
             e.stopPropagation();
-            quickDownloadCard(cardId, domTitle || (meta && meta.name) || cardId, meta);
+            const ctx = readLiveCardContext(card);
+            if (ctx.cardId) {
+              quickDownloadCard(ctx.cardId, ctx.domTitle || (ctx.meta && ctx.meta.name) || ctx.cardId, ctx.meta);
+            }
           });
-          tools.append(dlBtn);
+
+          tools.append(zoomBtn, dlBtn);
+          imgBox.append(tools);
         }
 
-        imgBox.append(tools);
+        const zoomB = tools.querySelector('[data-rrui-tool="zoom"]');
+        const dlB = tools.querySelector('[data-rrui-tool="download"]');
+        const rawSrc = (img && img.getAttribute('src')) || '';
+        const hasValidImg = Boolean(rawSrc && !rawSrc.endsWith('/resource/'));
+        if (zoomB) zoomB.hidden = !hasValidImg;
+        if (dlB) dlB.hidden = !cardId || Boolean(meta && meta.license === 'private');
       }
 
-      // 3. 作者行右侧添加一键屏蔽按钮
-      if (authorSpan && domAuthor && !authorSpan.dataset.rruiAuthorBtn) {
-        authorSpan.dataset.rruiAuthorBtn = '1';
+      // 3. 作者行右侧一键屏蔽按钮（点击时动态读取当前作者名，兼容原地复用）
+      if (authorSpan && domAuthor && !authorSpan.querySelector('.rrui-mute-author-btn')) {
         const muteBtn = document.createElement('button');
         muteBtn.type = 'button';
         muteBtn.className = 'rrui-mute-author-btn';
         muteBtn.textContent = '屏蔽';
-        muteBtn.title = `屏蔽作者 ${domAuthor}`;
         muteBtn.addEventListener('click', (e) => {
           e.preventDefault();
           e.stopPropagation();
-          if (confirm(`确定在列表中屏蔽作者 "${domAuthor}" 的作品吗？（可在顶栏 🚫 屏蔽 中随时恢复）`)) {
-            addBlockItem('authors', domAuthor);
+          const ctx = readLiveCardContext(card);
+          const liveAuthor = (ctx.meta && ctx.meta.authorname) || ctx.domAuthor;
+          if (!liveAuthor) return;
+          if (confirm(`确定在列表中屏蔽作者 "${liveAuthor}" 的作品吗？（可在顶栏 🚫 屏蔽 中随时恢复）`)) {
+            addBlockItem('authors', liveAuthor);
           }
         });
         authorSpan.append(muteBtn);
@@ -2263,62 +2580,55 @@
 
       const contentCol = heading && heading.parentElement;
       const descP = contentCol && contentCol.querySelector('p');
+      if (cardSlotChanged && descP) descP.classList.remove('rrui-desc-expanded');
+
       const fullDescText = (meta && meta.desc) || (descP && descP.textContent) || '';
       const fallbackProtonUrls = meta ? (meta.protonUrls || []) : extractProtonUrls(fullDescText);
 
-      // 4. 透出隐藏元数据徽章（Proton 盘 + 上传日 + 简介更新日 + 下载量 + 世界书/资产/表情/协议）
-      if (contentCol && (meta || fallbackProtonUrls.length)) {
-        let badgeRow = contentCol.querySelector('.rrui-badge-row');
-        if (!badgeRow) {
-          badgeRow = document.createElement('div');
-          badgeRow.className = 'rrui-badge-row';
-          if (authorSpan) authorSpan.insertAdjacentElement('afterend', badgeRow);
-          else heading.insertAdjacentElement('afterend', badgeRow);
-        }
-        buildMetaBadges(badgeRow, meta, fallbackProtonUrls.length);
-      }
-
-      // 5. 列表卡片简介超过两行时提供“展开全文 ▾”按钮
-      if (contentCol && descP && !contentCol.querySelector('.rrui-expand-desc-btn')) {
-        const lineCount = fullDescText.split('\n').filter(Boolean).length;
-        if (fullDescText.length > 95 || lineCount > 2) {
-          const expBtn = document.createElement('button');
-          expBtn.type = 'button';
-          expBtn.className = 'rrui-expand-desc-btn';
-          expBtn.textContent = '展开简介 ▾';
-          expBtn.addEventListener('click', (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            const expanded = descP.classList.toggle('rrui-desc-expanded');
-            expBtn.textContent = expanded ? '收起简介 ▴' : '展开简介 ▾';
-          });
-          descP.insertAdjacentElement('afterend', expBtn);
+      // 4. 元数据徽章（若新卡无元数据则清空旧残留）
+      if (contentCol) {
+        let badgeRow = contentCol.querySelector(':scope > .rrui-badge-row');
+        if (meta || fallbackProtonUrls.length) {
+          if (!badgeRow) {
+            badgeRow = document.createElement('div');
+            badgeRow.className = 'rrui-badge-row';
+            if (authorSpan && authorSpan.parentElement === contentCol) authorSpan.insertAdjacentElement('afterend', badgeRow);
+            else heading.insertAdjacentElement('afterend', badgeRow);
+          }
+          buildMetaBadges(badgeRow, meta, fallbackProtonUrls.length);
+        } else if (badgeRow) {
+          badgeRow.remove();
         }
       }
 
-      // 6. 提取 Proton Drive（紫色高亮置顶）及其他外置网盘直达胶囊
+      // 5. 列表简介展开全文按钮（随卡片原地复用动态显隐）
       if (contentCol && descP) {
-        const urls = (meta && meta.extUrls) || extractUrlsFromText(fullDescText);
-        let linkRow = contentCol.querySelector('.rrui-ext-links');
-        if (urls.length && !linkRow) {
-          linkRow = document.createElement('div');
-          linkRow.className = 'rrui-ext-links';
-          const sortedUrls = [...urls].sort((a, b) => Number(b.includes('drive.proton.me')) - Number(a.includes('drive.proton.me')));
-          sortedUrls.forEach((u) => {
-            const info = friendlyHostInfo(u);
-            const a = document.createElement('a');
-            a.className = `rrui-ext-link${info.isProton ? ' rrui-ext-link--proton' : ''}`;
-            a.href = u;
-            a.target = '_blank';
-            a.rel = 'noopener noreferrer';
-            a.textContent = info.label;
-            a.title = u;
-            a.addEventListener('click', (e) => e.stopPropagation());
-            linkRow.append(a);
-          });
-          const anchorEl = contentCol.querySelector('.rrui-expand-desc-btn') || descP;
-          anchorEl.insertAdjacentElement('afterend', linkRow);
+        const lineCount = fullDescText.split('\n').filter(Boolean).length;
+        const needsExpand = fullDescText.length > 95 || lineCount > 2;
+        let expBtn = contentCol.querySelector(':scope > .rrui-expand-desc-btn');
+        if (needsExpand) {
+          if (!expBtn) {
+            expBtn = document.createElement('button');
+            expBtn.type = 'button';
+            expBtn.className = 'rrui-expand-desc-btn';
+            expBtn.addEventListener('click', (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              const expanded = descP.classList.toggle('rrui-desc-expanded');
+              expBtn.textContent = expanded ? '收起简介 ▴' : '展开简介 ▾';
+            });
+            descP.insertAdjacentElement('afterend', expBtn);
+          }
+          expBtn.textContent = descP.classList.contains('rrui-desc-expanded') ? '收起简介 ▴' : '展开简介 ▾';
+        } else if (expBtn) {
+          descP.classList.remove('rrui-desc-expanded');
+          expBtn.remove();
         }
+
+        // 6. 提取 Proton Drive（紫色高亮置顶）及其他外置网盘直达胶囊（随卡片切换实时同步）
+        const urls = (meta && meta.extUrls) || extractUrlsFromText(fullDescText);
+        const anchorEl = contentCol.querySelector(':scope > .rrui-expand-desc-btn') || descP;
+        syncExtLinksRow(contentCol, anchorEl, 'afterend', urls);
       }
     });
 
@@ -2337,12 +2647,12 @@
   function renderBlockedBanner(blockedCount) {
     const gridWrap = document.querySelector('div.flex.w-full.mt-2:has(> div.grid)');
     if (!gridWrap || !isListPage()) {
-      if (blockedBanner) blockedBanner.remove();
+      if (blockedBanner && blockedBanner.classList.contains('rrui-blocked-banner')) blockedBanner.remove();
       blockedBanner = null;
       return;
     }
 
-    if (!blockedBanner || !blockedBanner.isConnected) {
+    if (!blockedBanner || !blockedBanner.isConnected || !blockedBanner.classList.contains('rrui-blocked-banner')) {
       blockedBanner = document.createElement('div');
       blockedBanner.className = 'rrui-blocked-banner';
       gridWrap.insertAdjacentElement('beforebegin', blockedBanner);
@@ -2439,7 +2749,70 @@
 
   /* ==========================================================================
      7. 详情页增强：上传日/更新日志日 + Proton Drive 胶囊 + 高清封面灯箱 + 预览块复制
+     （绝不替换 .prose 内部 Svelte {@html} 管理的子节点，保证 SPA 切换零残留）
      ========================================================================== */
+
+
+  function parseRgbColorStr(str) {
+    if (!str) return null;
+    const m = str.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
+    if (!m) return null;
+    return { r: +m[1], g: +m[2], b: +m[3], a: m[4] !== undefined ? +m[4] : 1 };
+  }
+
+  function relativeLuminance(c) {
+    const srgb = [c.r, c.g, c.b].map((v) => {
+      const s = v / 255;
+      return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+    });
+    return 0.2126 * srgb[0] + 0.7152 * srgb[1] + 0.0722 * srgb[2];
+  }
+
+  function syncDetailInlineDarkContrast(scheme, scopeRoot) {
+    if (scheme !== 'dark') {
+      document.querySelectorAll('[data-rrui-dark-fixed="1"]').forEach((el) => {
+        const orig = el.dataset.rruiOrigColor || '';
+        const origPri = el.dataset.rruiOrigColorPri || '';
+        if (orig) el.style.setProperty('color', orig, origPri);
+        else el.style.removeProperty('color');
+        delete el.dataset.rruiDarkFixed;
+        delete el.dataset.rruiOrigColor;
+        delete el.dataset.rruiOrigColorPri;
+      });
+      return;
+    }
+
+    const topCard = scopeRoot || document.querySelector('div.container div.border.rounded-t-md');
+    if (!topCard) return;
+    const descHost = topCard.querySelector('.my-4.flex.flex-col') || topCard;
+    const candidates = descHost.querySelectorAll('.prose, .prose *, [style*="color"], font[color], p, h1, h2, h3, h4, span, a, li, blockquote, code, pre, td, th, summary');
+    candidates.forEach((el) => {
+      if (el.closest('.rrui-badge-row, .rrui-ext-links-row, .rrui-mute-author-btn')) return;
+      const cs = getComputedStyle(el);
+      const fg = parseRgbColorStr(cs.color);
+      if (!fg || fg.a < 0.1 || relativeLuminance(fg) >= 0.16) return;
+
+      let bg = null;
+      let cur = el;
+      while (cur && cur.nodeType === 1) {
+        const parsed = parseRgbColorStr(getComputedStyle(cur).backgroundColor);
+        if (parsed && parsed.a > 0.2) {
+          bg = parsed;
+          break;
+        }
+        cur = cur.parentElement;
+      }
+      if (!bg) bg = { r: 17, g: 24, b: 39, a: 1 };
+      if (relativeLuminance(bg) < 0.18) {
+        if (!el.dataset.rruiDarkFixed) {
+          el.dataset.rruiOrigColor = el.style.getPropertyValue('color') || '';
+          el.dataset.rruiOrigColorPri = el.style.getPropertyPriority('color') || '';
+          el.dataset.rruiDarkFixed = '1';
+        }
+        el.style.setProperty('color', 'var(--rrui-text)', 'important');
+      }
+    });
+  }
 
   function currentDetailPath() {
     const p = location.pathname.replace(/\/$/, '');
@@ -2456,7 +2829,6 @@
 
     const topCard = document.querySelector('div.container div.border.rounded-t-md');
     if (topCard) {
-      // 1. 封面点击打开无裁切原图灯箱
       const heroImg = topCard.querySelector('img:not(.cc)');
       if (heroImg && heroImg.dataset.rruiImgOpt !== '1') {
         heroImg.dataset.rruiImgOpt = '1';
@@ -2469,31 +2841,27 @@
         });
       }
 
-      // 2. 作者行旁加屏蔽按钮
       const creatorLink = topCard.querySelector('a[href^="/creator/"]');
       const authorRow = (creatorLink && creatorLink.parentElement) || topCard.querySelector('h1');
-      if (creatorLink && !creatorLink.dataset.rruiCreatorEnhanced) {
-        creatorLink.dataset.rruiCreatorEnhanced = '1';
-        const authorName = (creatorLink.textContent || '').replace(/^By\s+/i, '').trim();
-        if (authorName) {
-          const muteBtn = document.createElement('button');
-          muteBtn.type = 'button';
-          muteBtn.className = 'rrui-mute-author-btn';
-          muteBtn.textContent = '屏蔽此作者';
-          muteBtn.addEventListener('click', () => {
-            if (confirm(`确定在列表中屏蔽作者 "${authorName}" 吗？`)) {
-              addBlockItem('authors', authorName);
-            }
-          });
-          creatorLink.insertAdjacentElement('afterend', muteBtn);
-        }
+      if (creatorLink && !creatorLink.parentElement.querySelector('.rrui-mute-author-btn')) {
+        const muteBtn = document.createElement('button');
+        muteBtn.type = 'button';
+        muteBtn.className = 'rrui-mute-author-btn';
+        muteBtn.textContent = '屏蔽此作者';
+        muteBtn.addEventListener('click', () => {
+          const liveLink = topCard.querySelector('a[href^="/creator/"]');
+          const authorName = ((liveLink && liveLink.textContent) || '').replace(/^By\s+/i, '').trim();
+          if (authorName && confirm(`确定在列表中屏蔽作者 "${authorName}" 吗？`)) {
+            addBlockItem('authors', authorName);
+          }
+        });
+        creatorLink.insertAdjacentElement('afterend', muteBtn);
       }
 
-      // 3. 详情页同样渲染：Proton 盘醒目标注 + 精确上传时间 + 简介更新日期 + 属性徽章
       const prose = topCard.querySelector('.prose');
       const domProtonUrls = extractProtonUrls((prose && prose.textContent) || '');
       if (authorRow && (meta || domProtonUrls.length)) {
-        let badgeRow = topCard.querySelector('.rrui-badge-row');
+        let badgeRow = authorRow.parentElement.querySelector(':scope > .rrui-badge-row');
         if (!badgeRow) {
           badgeRow = document.createElement('div');
           badgeRow.className = 'rrui-badge-row';
@@ -2502,34 +2870,13 @@
         buildMetaBadges(badgeRow, meta, domProtonUrls.length);
       }
 
-      // 4. 详情页简介上方置顶渲染 Proton Drive / 外置网盘一键直达胶囊，并将正文纯文本链接转为可点链接
-      if (prose) {
-        if (!prose.dataset.rruiLinkified) {
-          prose.dataset.rruiLinkified = '1';
-          linkifyPlainUrlsInNode(prose);
-        }
+      if (prose && prose.parentElement) {
         const extUrls = (meta && meta.extUrls) || extractUrlsFromText(prose.textContent || '');
-        if (extUrls.length && !topCard.querySelector('.rrui-ext-links')) {
-          const linkRow = document.createElement('div');
-          linkRow.className = 'rrui-ext-links';
-          const sortedUrls = [...extUrls].sort((a, b) => Number(b.includes('drive.proton.me')) - Number(a.includes('drive.proton.me')));
-          sortedUrls.forEach((u) => {
-            const info = friendlyHostInfo(u);
-            const a = document.createElement('a');
-            a.className = `rrui-ext-link${info.isProton ? ' rrui-ext-link--proton' : ''}`;
-            a.href = u;
-            a.target = '_blank';
-            a.rel = 'noopener noreferrer';
-            a.textContent = info.label;
-            a.title = u;
-            linkRow.append(a);
-          });
-          prose.insertAdjacentElement('beforebegin', linkRow);
-        }
+        syncExtLinksRow(prose.parentElement, prose, 'beforebegin', extUrls);
       }
+      syncDetailInlineDarkContrast(resolveEffectiveScheme(readStoredTheme()), topCard);
     }
 
-    // 5. 当用户主动点击原站 `Click to preview card data` 展开代码块后，提供顺手的一键复制按钮（插件本身绝不主动发请求）
     document.querySelectorAll('div.container code.border.whitespace-pre').forEach((codeEl) => {
       if (codeEl.dataset.rruiCopyReady === '1') return;
       codeEl.dataset.rruiCopyReady = '1';
@@ -2549,45 +2896,6 @@
       });
       codeEl.insertAdjacentElement('afterend', wrap);
       wrap.append(copyBtn);
-    });
-  }
-
-  function linkifyPlainUrlsInNode(root) {
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
-      acceptNode(node) {
-        if (!node.nodeValue || !node.nodeValue.includes('http')) return NodeFilter.FILTER_REJECT;
-        if (node.parentElement && node.parentElement.closest('a, code, pre')) return NodeFilter.FILTER_REJECT;
-        return NodeFilter.FILTER_ACCEPT;
-      },
-    });
-    const textNodes = [];
-    while (walker.nextNode()) textNodes.push(walker.currentNode);
-
-    const urlRe = /(https?:\/\/[^\s<>"')\]}]+)/g;
-    textNodes.forEach((tNode) => {
-      const text = tNode.nodeValue || '';
-      const parts = text.split(urlRe);
-      if (parts.length <= 1) return;
-      const frag = document.createDocumentFragment();
-      parts.forEach((part) => {
-        if (/^https?:\/\//.test(part)) {
-          const cleanUrl = part.replace(/[.,;!?]+$/, '');
-          const trailing = part.slice(cleanUrl.length);
-          const a = document.createElement('a');
-          a.href = cleanUrl;
-          a.target = '_blank';
-          a.rel = 'noopener noreferrer';
-          a.textContent = cleanUrl;
-          a.style.color = cleanUrl.includes('drive.proton.me') ? '#8b5cf6' : 'var(--rrui-primary)';
-          a.style.fontWeight = cleanUrl.includes('drive.proton.me') ? '700' : '500';
-          a.style.textDecoration = 'underline';
-          frag.append(a);
-          if (trailing) frag.append(document.createTextNode(trailing));
-        } else if (part) {
-          frag.append(document.createTextNode(part));
-        }
-      });
-      tNode.replaceWith(frag);
     });
   }
 
@@ -2848,9 +3156,9 @@
         const url = new URL(location.href);
         if (url.searchParams.has('q')) {
           url.searchParams.delete('q');
-          url.searchParams.set('page', '1');
+          url.searchParams.delete('page');
           normalizeListQuery(url);
-          location.href = url.href;
+          spaNavigate(url.href);
         } else {
           searchInput.focus();
         }
@@ -2877,11 +3185,38 @@
   }
 
   function handleGlobalClick(event) {
+    // 1. 代理处理 Tag 胶囊内部的 + / ! 按钮与 Shift/Alt 快捷组合键（动态从当前 <a> href 提取 Tag 名）
+    const targetEl = event.target instanceof Element ? event.target : null;
+    if (targetEl) {
+      const miniBtn = targetEl.closest('button.rrui-tag-mini-btn');
+      if (miniBtn) {
+        const tagAnchor = miniBtn.closest('a[href*="/?q=tag%3A"], a[href*="/?q=tag:"]');
+        const tagName = extractTagFromAnchor(tagAnchor);
+        if (tagName) {
+          event.preventDefault();
+          event.stopPropagation();
+          modifySearchToken(`tag:${tagName}`, miniBtn.dataset.rruiTagOp === 'exclude' ? 'exclude' : 'append');
+          return;
+        }
+      }
+
+      const tagAnchor = targetEl.closest('a[href*="/?q=tag%3A"], a[href*="/?q=tag:"]');
+      if (tagAnchor && (event.shiftKey || event.altKey)) {
+        const tagName = extractTagFromAnchor(tagAnchor);
+        if (tagName) {
+          event.preventDefault();
+          event.stopPropagation();
+          modifySearchToken(`tag:${tagName}`, event.altKey ? 'exclude' : 'append');
+          return;
+        }
+      }
+    }
+
+    // 2. 点击菜单外部自动收起详情页 Options 下拉框
     const openOptionsBtn = findOpenOptionsButton();
     if (openOptionsBtn && event.target instanceof Node && !openOptionsBtn.contains(event.target)) {
       openOptionsBtn.click();
     }
-    normalizeLinkNavigation(event);
   }
 
   function isEditableTarget(el) {
@@ -2931,7 +3266,7 @@
   function renderPager() {
     const nativePager = findNativePager();
     if (!nativePager || !isListPage()) {
-      if (pagerNav) pagerNav.remove();
+      if (pagerNav && pagerNav.classList.contains('rrui-pager-nav')) pagerNav.remove();
       pagerNav = null;
       pagerForm = null;
       document.querySelectorAll('.rrui-native-hidden').forEach((node) => node.classList.remove('rrui-native-hidden'));
@@ -2939,7 +3274,7 @@
     }
 
     nativePager.classList.add('rrui-native-hidden');
-    if (!pagerNav) {
+    if (!pagerNav || !pagerNav.isConnected || !pagerNav.classList.contains('rrui-pager-nav')) {
       pagerNav = document.createElement('nav');
       pagerNav.className = 'rrui-pager-nav';
       pagerNav.setAttribute('aria-label', '分页导航');
@@ -3014,10 +3349,6 @@
     return location.pathname === '/' || location.pathname === '';
   }
 
-  function isListPath(pathname) {
-    return pathname === '/' || pathname === '';
-  }
-
   function currentPage() {
     const page = Number(new URL(location.href).searchParams.get('page') || 1);
     return Number.isFinite(page) && page > 0 ? Math.floor(page) : 1;
@@ -3027,28 +3358,12 @@
     if (!Number.isFinite(page)) return;
     const nextPage = Math.max(1, Math.floor(page));
     const url = new URL(location.href);
-    if (!url.searchParams.has('sort')) url.searchParams.set('sort', '');
+    if (!url.searchParams.has('sort') || url.searchParams.get('sort') === 'recommended') {
+      url.searchParams.set('sort', '');
+    }
     url.searchParams.set('page', String(nextPage));
     normalizeListQuery(url);
-    location.href = url.href;
-  }
-
-  function normalizeListUrl(rawUrl) {
-    if (rawUrl == null) return rawUrl;
-    let url;
-    try {
-      url = new URL(rawUrl, location.href);
-    } catch (_) {
-      return rawUrl;
-    }
-    if (url.origin !== location.origin || !isListPath(url.pathname)) return rawUrl;
-
-    const current = new URL(location.href);
-    const filterChanged = FILTER_PARAMS.some((key) => (current.searchParams.get(key) || '') !== (url.searchParams.get(key) || ''));
-    if (filterChanged && isListPath(current.pathname)) url.searchParams.set('page', '1');
-    if (url.searchParams.has('page') && !url.searchParams.has('sort')) url.searchParams.set('sort', '');
-    normalizeListQuery(url);
-    return url.href;
+    spaNavigate(url.href);
   }
 
   function normalizeListQuery(url) {
@@ -3066,23 +3381,6 @@
       if (!['sort', 'mode', 'page', 'nsfw', 'q'].includes(key)) ordered.append(key, value);
     });
     url.search = ordered.toString();
-  }
-
-  function repairCurrentUrl() {
-    const nextUrl = normalizeListUrl(location.href);
-    if (nextUrl !== location.href) location.replace(nextUrl);
-  }
-
-  function normalizeLinkNavigation(event) {
-    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    const target = event.target && (event.target.nodeType === 1 ? event.target : event.target.parentElement);
-    const link = target && target.closest ? target.closest('a[href]') : null;
-    if (!link) return;
-    const rawHref = link.getAttribute('href');
-    const nextUrl = normalizeListUrl(rawHref);
-    if (nextUrl === link.href || nextUrl === rawHref) return;
-    event.preventDefault();
-    location.href = nextUrl;
   }
 
   function pagerButton(text, onClick, disabled, ariaLabel) {
@@ -3125,7 +3423,7 @@
   }
 
   function ensureScrollControls() {
-    if (scrollControls) return;
+    if (scrollControls && scrollControls.isConnected) return;
     scrollControls = document.createElement('div');
     scrollControls.className = 'rrui-scroll-controls';
     scrollControls.append(
@@ -3187,6 +3485,7 @@
   }
 
   function runEnhancements() {
+    if (!hydrationCompleted) return;
     ensureTopNavControls();
     enhanceLandmarksAndA11y();
     enhanceSortBar();
@@ -3197,7 +3496,7 @@
   }
 
   function scheduleEnhancements() {
-    if (scheduled) return;
+    if (!hydrationCompleted || scheduled) return;
     scheduled = true;
     requestAnimationFrame(() => {
       scheduled = false;
@@ -3226,10 +3525,10 @@
   }
 
   function patchHistory() {
+    // 只读监听 SvelteKit 路由变更，绝不篡改 SvelteKit 传入 history.pushState/replaceState 的 URL 对象参数
     ['pushState', 'replaceState'].forEach((method) => {
       const original = history[method];
       history[method] = function patchedHistoryMethod() {
-        if (arguments.length > 2) arguments[2] = normalizeListUrl(arguments[2]);
         const result = original.apply(this, arguments);
         scheduleEnhancements();
         return result;
