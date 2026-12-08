@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RisuRealm Wishlist
 // @namespace    https://realm.risuai.net/
-// @version      2.3.0
+// @version      2.3.1
 // @license      MIT
 // @description  给 RisuRealm 添加跨标签页原子同步心愿单（桌面+手机双端适配）：多维排序（作者/下载量/字母/日期）、一键导出“日期+标题+网址”清单、多格式智能导入导出、防封号串行限速与大体积 CharX 零爆内存流式分卷打包、Proton Drive 外链标注与追更检测。
 // @description:en RisuRealm Wishlist (Desktop & Mobile): atomic multi-tab sync, multi-sort (author/downloads/title/date), 1-click Date+Title+URL export, smart multi-format import/export, anti-ban paced queue & zero-OOM large CharX volume ZIP packer, Proton Drive badge & update checker.
@@ -710,11 +710,19 @@
     /* 手机端底部抽屉式 Bottom-Sheet 适配 */
     @media (max-width: 640px) {
       .rrw-toolbar {
-        border-radius: 16px;
-        bottom: max(12px, env(safe-area-inset-bottom, 0px));
-        left: max(10px, env(safe-area-inset-left, 0px));
-        max-width: calc(100vw - 74px);
+        border-radius: 14px;
+        bottom: max(10px, env(safe-area-inset-bottom, 0px));
+        gap: 4px;
+        left: max(8px, env(safe-area-inset-left, 0px));
+        max-width: calc(100vw - 68px);
+        padding: 4px 5px;
         right: auto;
+      }
+
+      .rrw-toolbar button {
+        font-size: 12px;
+        min-block-size: 30px;
+        padding: 4px 9px;
       }
 
       dialog.rrw-dialog {
@@ -723,18 +731,51 @@
         inset: auto 0 0 0;
         max-height: 90dvh;
         max-width: none;
-        padding: 12px 12px calc(12px + env(safe-area-inset-bottom, 0px));
+        padding: 10px 10px calc(10px + env(safe-area-inset-bottom, 0px));
         width: 100%;
       }
 
       .rrw-panel-header {
-        align-items: flex-start;
+        align-items: stretch;
         flex-direction: column;
+        gap: 6px;
+        margin-bottom: 6px;
+      }
+
+      .rrw-panel-title {
+        font-size: 15px;
       }
 
       .rrw-panel-actions {
+        flex-wrap: nowrap;
+        gap: 5px;
         justify-content: flex-start;
+        overflow-x: auto;
+        padding-bottom: 2px;
+        scrollbar-width: none;
+        -webkit-overflow-scrolling: touch;
         width: 100%;
+      }
+
+      .rrw-panel-actions::-webkit-scrollbar {
+        display: none;
+      }
+
+      .rrw-panel-actions button {
+        flex: 0 0 auto;
+        font-size: 12px;
+        min-block-size: 30px;
+        padding: 4px 10px;
+      }
+
+      .rrw-search-row {
+        gap: 6px;
+        margin-bottom: 6px;
+      }
+
+      .rrw-search-input {
+        min-block-size: 32px;
+        padding: 4px 10px;
       }
 
       .rrw-item {
