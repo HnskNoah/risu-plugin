@@ -1,109 +1,1041 @@
 // ==UserScript==
 // @name         RisuRealm UI Plus
 // @namespace    https://realm.risuai.net/
-// @version      1.0.9
+// @version      2.2.0
 // @license      MIT
-// @description  Fix long text overflow and add quick page jump controls to RisuRealm.
-// @description:en Fix long text overflow and add quick page jump controls to RisuRealm.
-// @description:zh-CN 修复 RisuRealm 长文本溢出，并增强分页跳转与右侧悬浮滚动按钮。
-// @description:ko RisuRealm의 긴 텍스트 넘침을 수정하고 페이지 이동 및 오른쪽 고정 스크롤 버튼을 추가합니다.
-// @description:ja RisuRealm の長いテキストのはみ出しを修正し、ページ移動と右側固定スクロールボタンを追加します。
+// @description  全方位现代化增强 RisuRealm（桌面+手机双端适配）：极速图片预载、上传日期与简介更新日志双显、Proton Drive 等外置网盘醒目标注、列表展开全文、直达排序栏、一键解锁 NSFW、多Tag组合搜索、创作者主页排序、本地屏蔽器与三态深色模式。
+// @description:en Modernize RisuRealm (Desktop & Mobile): fast image preconnect, upload & changelog dates, Proton Drive link badges, inline full description toggle, 1-tap sort bar, 1-tap NSFW unlock, multi-tag search builder, creator page sorter, local blocker & 3-state dark mode.
+// @description:zh-CN 全方位现代化增强 RisuRealm（桌面+手机双端适配）：极速图片预载、上传日期与简介更新日志双显、Proton Drive 等外置网盘醒目标注、列表展开全文、直达排序栏、一键解锁 NSFW、多Tag组合搜索、创作者主页排序、本地屏蔽器与三态深色模式。
+// @description:ko RisuRealm 현대화 (PC/모바일 완벽 대응): 빠른 이미지 로딩, 업로드/업데이트 날짜 표시, Proton Drive 링크 배지, 설명 펼치기, 원클릭 정렬 및 NSFW 토글, 다중 태그 검색, 제작자 페이지 정렬, 로컬 차단 및 다크 모드.
+// @description:ja RisuRealm フルモダン化（PC・スマホ対応）：高速画像読み込み、投稿日・更新日表示、Proton Drive リンク強調バッジ、説明文展開、ワンタップ並び替え・NSFW切替、複数タグ検索、作者ページ並び替え、ミュート機能、ダークモード。
 // @match        https://realm.risuai.net/*
 // @icon         https://realm.risuai.net/favicon.ico
 // @run-at       document-start
-// @grant        none
+// @grant        GM_addStyle
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @grant        GM_addValueChangeListener
 // ==/UserScript==
 
 (function () {
   'use strict';
 
+  if (window.__RisuRealmUiPlusV22) return;
   window.__RisuRealmUiPlus = true;
+  window.__RisuRealmUiPlusV2 = true;
+  window.__RisuRealmUiPlusV22 = true;
+
+  const THEME_STORAGE_KEY = 'rrui:color-scheme:v2';
+  const BLOCKLIST_KEY = 'rrui:blocklist:v1';
+  const NON_COMMERCIAL_KEY = 'rrw:noncommercial:v1';
+  const FILTER_PARAMS = ['sort', 'mode', 'nsfw', 'q'];
+  const BROADCAST_NAME = 'rrui:sync:v22';
+  const TAB_ID = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `rrui-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
+  // 共享给 Wishlist 脚本的元数据缓存（零额外 API 请求透出完整简介、Proton 链接与时间戳）
+  const cardMetaMap = new Map();
+  window.__RisuRealmMetaCache = cardMetaMap;
+
+  // 在 document-start 阶段立即注入 <meta name="color-scheme">、No-CORS 预连接与 SvelteKit 数据拦截器
+  const schemeMeta = ensureColorSchemeMeta();
+  applyStoredThemeToMeta(schemeMeta);
+  injectNoCorsPreconnect('https://sv.risuai.xyz');
+  hookSvelteDataFetch();
+  fixHardcodedV2PngDownloadFilename();
+
+  let blocklist = readBlocklist();
+  let blockShowFolded = false;
+  let blockChannel = null;
+  let creatorSortMode = 'default';
+  let creatorFilterText = '';
 
   const css = `
-    html,
-    body {
-      max-width: 100% !important;
-      overflow-x: hidden !important;
-      overflow-x: clip !important;
+    /* ==========================================================================
+       1. Modern Web Guidance: Color-Scheme & light-dark() 自适应深浅色系统
+       ========================================================================== */
+    :root {
+      --rrui-canvas: #ffffff;
+      --rrui-surface: #ffffff;
+      --rrui-surface-elevated: #f9fafb;
+      --rrui-surface-muted: #f3f4f6;
+      --rrui-text: #111827;
+      --rrui-text-muted: #4b5563;
+      --rrui-border: #e5e7eb;
+      --rrui-pill-bg: #e5e7eb;
+      --rrui-pill-text: #1f2937;
+      --rrui-accent: #e11d48;
+      --rrui-accent-border: #fb7185;
+      --rrui-primary: #2563eb;
+      --rrui-primary-soft: rgba(37, 99, 235, 0.12);
+      --rrui-focus: #2563eb;
+      --rrui-header-bg: #1d4ed8;
+      --rrui-footer-bg: #2563eb;
+
+      @media (prefers-color-scheme: dark) {
+        --rrui-canvas: #0b0f19;
+        --rrui-surface: #111827;
+        --rrui-surface-elevated: #172033;
+        --rrui-surface-muted: #1f2937;
+        --rrui-text: #f3f4f6;
+        --rrui-text-muted: #9ca3af;
+        --rrui-border: #374151;
+        --rrui-pill-bg: #1f2937;
+        --rrui-pill-text: #e5e7eb;
+        --rrui-primary: #3b82f6;
+        --rrui-primary-soft: rgba(59, 130, 246, 0.22);
+        --rrui-focus: #60a5fa;
+        --rrui-header-bg: #1e3a8a;
+        --rrui-footer-bg: #1e40af;
+      }
+
+      @supports (color: light-dark(white, black)) {
+        --rrui-canvas: light-dark(#ffffff, #0b0f19);
+        --rrui-surface: light-dark(#ffffff, #111827);
+        --rrui-surface-elevated: light-dark(#f9fafb, #172033);
+        --rrui-surface-muted: light-dark(#f3f4f6, #1f2937);
+        --rrui-text: light-dark(#111827, #f3f4f6);
+        --rrui-text-muted: light-dark(#4b5563, #9ca3af);
+        --rrui-border: light-dark(#e5e7eb, #374151);
+        --rrui-pill-bg: light-dark(#e5e7eb, #1f2937);
+        --rrui-pill-text: light-dark(#1f2937, #e5e7eb);
+        --rrui-primary: light-dark(#2563eb, #3b82f6);
+        --rrui-primary-soft: light-dark(rgba(37, 99, 235, 0.12), rgba(59, 130, 246, 0.22));
+        --rrui-focus: light-dark(#2563eb, #60a5fa);
+        --rrui-header-bg: light-dark(#1d4ed8, #1e3a8a);
+        --rrui-footer-bg: light-dark(#2563eb, #1e40af);
+      }
+
+      color-scheme: light dark;
+      accent-color: var(--rrui-accent);
+      scroll-padding-bottom: calc(5.25rem + env(safe-area-inset-bottom, 0px));
     }
 
-    body :where(p, li, a, pre, code),
-    body :where(article, section, div, span):not(:has(img, video, canvas, svg)) {
-      overflow-wrap: anywhere !important;
-      word-break: break-word;
+    :root:has(> head > meta[name="color-scheme"][content="dark"]) {
+      color-scheme: dark;
+      --rrui-canvas: #0b0f19;
+      --rrui-surface: #111827;
+      --rrui-surface-elevated: #172033;
+      --rrui-surface-muted: #1f2937;
+      --rrui-text: #f3f4f6;
+      --rrui-text-muted: #9ca3af;
+      --rrui-border: #374151;
+      --rrui-pill-bg: #1f2937;
+      --rrui-pill-text: #e5e7eb;
+      --rrui-primary: #3b82f6;
+      --rrui-primary-soft: rgba(59, 130, 246, 0.22);
+      --rrui-focus: #60a5fa;
+      --rrui-header-bg: #1e3a8a;
+      --rrui-footer-bg: #1e40af;
+    }
+
+    :root:has(> head > meta[name="color-scheme"][content="light"]) {
+      color-scheme: light;
+      --rrui-canvas: #ffffff;
+      --rrui-surface: #ffffff;
+      --rrui-surface-elevated: #f9fafb;
+      --rrui-surface-muted: #f3f4f6;
+      --rrui-text: #111827;
+      --rrui-text-muted: #4b5563;
+      --rrui-border: #e5e7eb;
+      --rrui-pill-bg: #e5e7eb;
+      --rrui-pill-text: #1f2937;
+      --rrui-primary: #2563eb;
+      --rrui-primary-soft: rgba(37, 99, 235, 0.12);
+      --rrui-focus: #2563eb;
+      --rrui-header-bg: #1d4ed8;
+      --rrui-footer-bg: #2563eb;
+    }
+
+    body {
+      background-color: var(--rrui-canvas);
+      color: var(--rrui-text);
+      overflow-wrap: break-word;
+    }
+
+    .bg-blue-700 {
+      background-color: var(--rrui-header-bg) !important;
+    }
+
+    footer.bg-blue-500 {
+      background-color: var(--rrui-footer-bg) !important;
+    }
+
+    body :where(.border) {
+      border-color: var(--rrui-border);
+    }
+
+    body :where(input[type="text"], input[type="search"], textarea, select):not(.rrw-search-input, .rrui-page-input, .rrui-dark-input) {
+      background-color: var(--rrui-surface);
+      border-color: var(--rrui-border);
+      color: var(--rrui-text);
+      font-size: 16px; /* 防止 iOS Safari 点击输入框自动放大页面 */
+    }
+
+    @media (min-width: 768px) {
+      body :where(input[type="text"], input[type="search"]):not(.rrw-search-input, .rrui-page-input, .rrui-dark-input) {
+        font-size: 14px;
+      }
+    }
+
+    body :where(.bg-white):not(header button) {
+      background-color: var(--rrui-surface);
+      color: var(--rrui-text);
+    }
+
+    body :where(.bg-gray-200) {
+      background-color: var(--rrui-pill-bg);
+      color: var(--rrui-pill-text);
+    }
+
+    body :where(.text-gray-500, .text-gray-700, .text-gray-800) {
+      color: var(--rrui-text-muted);
+    }
+
+    body :where(.hover\\:bg-gray-100:hover) {
+      background-color: var(--rrui-surface-muted);
+      color: var(--rrui-text);
+    }
+
+    body :where(.prose) {
+      color: var(--rrui-text);
+    }
+
+    /* ==========================================================================
+       2. 排版防溢出、移动端响应式重构与无障碍焦点
+       ========================================================================== */
+    img,
+    video,
+    canvas,
+    svg {
+      max-inline-size: 100%;
+    }
+
+    body :where(p, li) {
+      overflow-wrap: break-word;
+      text-wrap: pretty;
+    }
+
+    body :where(h1, h2, h3) {
+      overflow-wrap: break-word;
+      text-wrap: balance;
+    }
+
+    body :where(h1.break-all, h2.break-all, span.break-all) {
+      overflow-wrap: anywhere;
+      word-break: normal !important;
+    }
+
+    body :where(a, code, pre) {
+      overflow-wrap: anywhere;
     }
 
     body :where(pre, code) {
-      white-space: pre-wrap !important;
+      white-space: pre-wrap;
     }
 
-    .rrp-pager {
+    body :where(.flex > *, .grid > *) {
+      min-inline-size: 0;
+    }
+
+    @media (max-width: 640px) {
+      div.container > div.border.rounded-t-md.flex {
+        align-items: center;
+        flex-direction: column;
+      }
+
+      div.container > div.border.rounded-t-md.flex > div.ml-4 {
+        margin-left: 0 !important;
+        width: 100%;
+      }
+
+      .bg-blue-700 > .container {
+        flex-wrap: wrap;
+        gap: 6px;
+        padding-inline: 10px;
+      }
+
+      .bg-blue-700 h1 {
+        font-size: 1.25rem !important;
+        margin-left: 0 !important;
+      }
+
+      .bg-blue-700 nav {
+        margin-right: 0 !important;
+      }
+
+      .bg-blue-700 nav ul {
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+
+      .bg-blue-700 nav ul > li + li {
+        margin-left: 0 !important;
+      }
+    }
+
+    :where(a, button, input, select, textarea, [tabindex]):focus-visible {
+      outline: 2px solid var(--rrui-focus) !important;
+      outline-offset: 2px !important;
+    }
+
+    .rrui-skip-link {
+      background: #111827;
+      border: 2px solid #60a5fa;
+      border-radius: 8px;
+      color: #fff;
+      font: 600 13px/1.2 system-ui, sans-serif;
+      left: 12px;
+      padding: 8px 14px;
+      position: fixed;
+      text-decoration: none;
+      top: 12px;
+      z-index: 2147483647;
+    }
+
+    .rrui-skip-link:not(:focus-visible, :active) {
+      border: 0 !important;
+      clip-path: inset(50%) !important;
+      height: 1px !important;
+      margin: -1px !important;
+      overflow: hidden !important;
+      padding: 0 !important;
+      position: absolute !important;
+      white-space: nowrap !important;
+      width: 1px !important;
+    }
+
+    /* ==========================================================================
+       3. 顶栏按钮 (主题 + 屏蔽器) 与搜索增强条
+       ========================================================================== */
+    .rrui-nav-btn {
+      align-items: center;
+      background: rgba(255, 255, 255, 0.15);
+      border: 1px solid rgba(255, 255, 255, 0.26);
+      border-radius: 999px;
+      color: #fff;
+      cursor: pointer;
+      display: inline-flex;
+      font: 600 12px/1 system-ui, -apple-system, sans-serif;
+      gap: 4px;
+      min-block-size: 30px;
+      padding: 4px 10px;
+      white-space: nowrap;
+    }
+
+    .rrui-nav-btn:hover {
+      background: rgba(255, 255, 255, 0.25);
+    }
+
+    @media (pointer: coarse) {
+      .rrui-nav-btn {
+        min-block-size: 36px;
+        padding: 6px 11px;
+      }
+    }
+
+    .rrui-search-clear {
+      align-items: center;
+      background: transparent;
+      border: 0;
+      border-radius: 999px;
+      color: var(--rrui-text-muted);
+      cursor: pointer;
+      display: inline-flex;
+      font: 700 16px/1 system-ui, sans-serif;
+      height: 28px;
+      justify-content: center;
+      padding: 0;
+      position: absolute;
+      right: 64px;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 28px;
+      z-index: 5;
+    }
+
+    .rrui-search-clear:hover {
+      background: var(--rrui-surface-muted);
+      color: var(--rrui-text);
+    }
+
+    .rrui-search-clear[hidden] {
       display: none !important;
     }
 
-    .rrui-native-hidden {
+    .rrui-query-bar {
+      align-items: center;
+      background: var(--rrui-surface-elevated);
+      border: 1px solid var(--rrui-border);
+      border-radius: 10px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin: 8px 8px 2px;
+      padding: 7px 10px;
+    }
+
+    .rrui-query-bar[hidden] {
       display: none !important;
     }
 
-    .rrui-pager {
+    .rrui-query-label {
+      color: var(--rrui-text-muted);
+      font: 600 12px/1.2 system-ui, sans-serif;
+      margin-right: 2px;
+    }
+
+    .rrui-query-chip {
+      align-items: center;
+      background: var(--rrui-primary-soft);
+      border: 1px solid rgba(59, 130, 246, 0.35);
+      border-radius: 999px;
+      color: var(--rrui-text);
+      display: inline-flex;
+      font: 600 12px/1.2 system-ui, sans-serif;
+      gap: 4px;
+      padding: 3px 8px;
+    }
+
+    .rrui-query-chip.is-negated {
+      background: rgba(244, 63, 94, 0.14);
+      border-color: rgba(244, 63, 94, 0.42);
+    }
+
+    .rrui-query-chip button {
+      align-items: center;
+      background: transparent;
+      border: 0;
+      border-radius: 999px;
+      color: inherit;
+      cursor: pointer;
+      display: inline-flex;
+      font: 700 12px/1 system-ui, sans-serif;
+      height: 20px;
+      justify-content: center;
+      opacity: 0.8;
+      padding: 0 3px;
+    }
+
+    .rrui-query-chip button:hover {
+      background: rgba(127, 127, 127, 0.2);
+      opacity: 1;
+    }
+
+    .rrui-query-quick {
+      align-items: center;
+      display: inline-flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      margin-inline-start: auto;
+    }
+
+    .rrui-query-quick button {
+      background: var(--rrui-pill-bg);
+      border: 1px solid var(--rrui-border);
+      border-radius: 999px;
+      color: var(--rrui-pill-text);
+      cursor: pointer;
+      font: 600 11px/1.2 system-ui, sans-serif;
+      min-block-size: 26px;
+      padding: 3px 9px;
+    }
+
+    /* ==========================================================================
+       4. 一键直达排序按钮组 + 一键免跳转 NSFW 切换开关 + 创作者主页排序栏
+       ========================================================================== */
+    .rrui-native-sort-hidden {
+      display: none !important;
+    }
+
+    .rrui-sort-group {
+      align-items: center;
+      display: inline-flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      margin-left: 8px;
+    }
+
+    .rrui-sort-btn {
+      background: var(--rrui-surface);
+      border: 1px solid var(--rrui-border);
+      border-radius: 8px;
+      color: var(--rrui-text);
+      cursor: pointer;
+      font: 600 12px/1.2 system-ui, -apple-system, sans-serif;
+      min-block-size: 32px;
+      padding: 6px 10px;
+      transition: background-color 120ms ease, border-color 120ms ease;
+    }
+
+    @media (pointer: coarse) {
+      .rrui-sort-btn {
+        min-block-size: 36px;
+        padding: 7px 11px;
+      }
+    }
+
+    .rrui-sort-btn:hover {
+      background: var(--rrui-surface-muted);
+    }
+
+    .rrui-sort-btn[aria-pressed="true"] {
+      background: var(--rrui-primary);
+      border-color: var(--rrui-primary);
+      color: #fff;
+    }
+
+    .rrui-nsfw-btn {
+      background: var(--rrui-surface);
+      border: 1px solid var(--rrui-border);
+      border-radius: 8px;
+      color: var(--rrui-text);
+      cursor: pointer;
+      font: 700 12px/1.2 system-ui, sans-serif;
+      margin-left: 8px;
+      min-block-size: 32px;
+      padding: 6px 10px;
+    }
+
+    @media (pointer: coarse) {
+      .rrui-nsfw-btn {
+        min-block-size: 36px;
+      }
+    }
+
+    .rrui-nsfw-btn[aria-pressed="true"] {
+      background: rgba(225, 29, 72, 0.14);
+      border-color: #fb7185;
+      color: light-dark(#be123c, #fda4af);
+    }
+
+    .rrui-creator-toolbar {
+      align-items: center;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 10px;
+    }
+
+    .rrui-creator-search {
+      background: var(--rrui-surface);
+      border: 1px solid var(--rrui-border);
+      border-radius: 8px;
+      color: var(--rrui-text);
+      flex: 1 1 180px;
+      font: 14px/1.3 system-ui, sans-serif;
+      max-width: 280px;
+      min-block-size: 34px;
+      padding: 5px 10px;
+    }
+
+    /* ==========================================================================
+       5. 列表卡片隐藏元数据徽章 (含上传日 + 更新日志日 + Proton Drive 醒目标注)
+       ========================================================================== */
+    .rrui-badge-row {
+      align-items: center;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      margin-top: 6px;
+    }
+
+    .rrui-badge {
+      align-items: center;
+      background: var(--rrui-surface-muted);
+      border: 1px solid var(--rrui-border);
+      border-radius: 6px;
+      color: var(--rrui-text-muted);
+      display: inline-flex;
+      font: 600 11px/1.2 system-ui, -apple-system, sans-serif;
+      gap: 3px;
+      padding: 2px 6px;
+      white-space: nowrap;
+    }
+
+    .rrui-badge--hot {
+      background: rgba(249, 115, 22, 0.14);
+      border-color: rgba(249, 115, 22, 0.35);
+      color: light-dark(#c2410c, #fdba74);
+    }
+
+    .rrui-badge--date {
+      background: rgba(100, 116, 139, 0.12);
+      border-color: rgba(100, 116, 139, 0.32);
+      color: light-dark(#334155, #cbd5e1);
+    }
+
+    .rrui-badge--updated {
+      background: rgba(245, 158, 11, 0.16);
+      border-color: rgba(245, 158, 11, 0.45);
+      color: light-dark(#b45309, #fcd34d);
+    }
+
+    .rrui-badge--proton {
+      background: rgba(109, 74, 255, 0.16);
+      border-color: rgba(109, 74, 255, 0.5);
+      color: light-dark(#5b21b6, #c4b5fd);
+      font-weight: 700;
+    }
+
+    .rrui-badge--charx {
+      background: rgba(168, 85, 247, 0.14);
+      border-color: rgba(168, 85, 247, 0.35);
+      color: light-dark(#7e22ce, #d8b4fe);
+    }
+
+    .rrui-badge--lore {
+      background: rgba(16, 185, 129, 0.14);
+      border-color: rgba(16, 185, 129, 0.35);
+      color: light-dark(#047857, #6ee7b7);
+    }
+
+    .rrui-badge--asset {
+      background: rgba(59, 130, 246, 0.14);
+      border-color: rgba(59, 130, 246, 0.35);
+      color: light-dark(#1d4ed8, #93c5fd);
+    }
+
+    /* 封面左下角快捷操作组 (看原图 + 免进详情页一键下载) */
+    .rrui-card-tools {
+      bottom: 6px;
+      display: flex;
+      gap: 5px;
+      left: 6px;
+      position: absolute;
+      z-index: 18;
+    }
+
+    .rrui-card-tool-btn {
+      align-items: center;
+      appearance: none;
+      backdrop-filter: blur(6px);
+      background: rgba(17, 24, 39, 0.78);
+      border: 1px solid rgba(255, 255, 255, 0.28);
+      border-radius: 999px;
+      color: #fff;
+      cursor: pointer;
+      display: inline-flex;
+      font: 700 13px/1 system-ui, sans-serif;
+      height: 30px;
+      justify-content: center;
+      padding: 0;
+      transition: transform 120ms ease, background-color 120ms ease;
+      width: 30px;
+    }
+
+    @media (pointer: coarse) {
+      .rrui-card-tool-btn {
+        height: 36px;
+        width: 36px;
+      }
+    }
+
+    .rrui-card-tool-btn:hover {
+      background: rgba(37, 99, 235, 0.92);
+      transform: scale(1.06);
+    }
+
+    /* 列表卡片简介展开全文 */
+    p.rrui-desc-expanded {
+      -webkit-line-clamp: unset !important;
+      display: block !important;
+      max-height: 280px;
+      overflow-y: auto !important;
+    }
+
+    .rrui-expand-desc-btn {
+      background: transparent;
+      border: 0;
+      color: var(--rrui-primary);
+      cursor: pointer;
+      font: 600 11px/1.3 system-ui, sans-serif;
+      margin-top: 3px;
+      padding: 2px 4px;
+      position: relative;
+      z-index: 3;
+    }
+
+    .rrui-expand-desc-btn:hover {
+      text-decoration: underline;
+    }
+
+    /* Proton Drive 与其他外置网盘醒目可点直达胶囊 */
+    .rrui-ext-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 6px;
+      position: relative;
+      z-index: 3;
+    }
+
+    .rrui-ext-link {
+      align-items: center;
+      background: rgba(14, 165, 233, 0.14);
+      border: 1px solid rgba(14, 165, 233, 0.38);
+      border-radius: 999px;
+      color: light-dark(#0369a1, #7dd3fc);
+      cursor: pointer;
+      display: inline-flex;
+      font: 600 11px/1.2 system-ui, sans-serif;
+      gap: 4px;
+      padding: 3px 9px;
+      text-decoration: none;
+    }
+
+    .rrui-ext-link--proton {
+      background: rgba(109, 74, 255, 0.18);
+      border: 1px solid rgba(109, 74, 255, 0.55);
+      box-shadow: 0 2px 8px rgba(109, 74, 255, 0.15);
+      color: light-dark(#5b21b6, #ddd6fe);
+      font-weight: 700;
+    }
+
+    .rrui-ext-link:hover {
+      filter: brightness(1.08);
+      text-decoration: underline;
+    }
+
+    /* Tag 胶囊旁边的 + (追加搜索) / ! (排除) 微型触控动作组 */
+    .rrui-tag-pill-wrap {
+      align-items: center;
+      background: var(--rrui-pill-bg);
+      border: 1px solid var(--rrui-border);
+      border-radius: 999px;
+      display: inline-flex;
+      margin-left: 6px;
+      margin-top: 6px;
+      overflow: hidden;
+      position: relative;
+      z-index: 3;
+    }
+
+    .rrui-tag-pill-wrap > a {
+      background: transparent !important;
+      color: var(--rrui-pill-text) !important;
+      margin: 0 !important;
+      padding: 4px 7px 4px 9px !important;
+      text-decoration: none;
+    }
+
+    .rrui-tag-mini-btn {
+      align-items: center;
+      background: transparent;
+      border: 0;
+      border-left: 1px solid var(--rrui-border);
+      color: var(--rrui-text-muted);
+      cursor: pointer;
+      display: inline-flex;
+      font: 700 12px/1 system-ui, sans-serif;
+      height: 100%;
+      justify-content: center;
+      min-block-size: 24px;
+      min-inline-size: 22px;
+      padding: 0 5px;
+    }
+
+    @media (pointer: coarse) {
+      .rrui-tag-mini-btn {
+        min-block-size: 30px;
+        min-inline-size: 28px;
+      }
+    }
+
+    .rrui-tag-mini-btn:hover {
+      background: var(--rrui-surface-muted);
+      color: var(--rrui-text);
+    }
+
+    .rrui-mute-author-btn {
+      background: transparent;
+      border: 1px solid var(--rrui-border);
+      border-radius: 999px;
+      color: var(--rrui-text-muted);
+      cursor: pointer;
+      font: 600 11px/1 system-ui, sans-serif;
+      margin-left: 6px;
+      padding: 2px 7px;
+      position: relative;
+      vertical-align: middle;
+      z-index: 3;
+    }
+
+    .rrui-mute-author-btn:hover {
+      border-color: #f43f5e;
+      color: #f43f5e;
+    }
+
+    a.rrui-blocked-card,
+    a.rrui-creator-filtered-out {
+      display: none !important;
+    }
+
+    html.rrui-show-blocked a.rrui-blocked-card:not(.rrui-creator-filtered-out) {
+      display: flex !important;
+      filter: grayscale(0.85);
+      opacity: 0.48;
+      outline: 1px dashed #f43f5e;
+    }
+
+    .rrui-blocked-banner {
+      align-items: center;
+      background: var(--rrui-surface-elevated);
+      border: 1px dashed var(--rrui-border);
+      border-radius: 10px;
+      color: var(--rrui-text-muted);
+      display: flex;
+      flex-wrap: wrap;
+      font: 600 12px/1.4 system-ui, sans-serif;
+      gap: 8px;
+      justify-content: space-between;
+      margin: 8px 8px 0;
+      padding: 6px 12px;
+    }
+
+    .rrui-blocked-banner[hidden] {
+      display: none !important;
+    }
+
+    .rrui-blocked-banner button {
+      background: var(--rrui-pill-bg);
+      border: 1px solid var(--rrui-border);
+      border-radius: 999px;
+      color: var(--rrui-pill-text);
+      cursor: pointer;
+      font: 600 12px/1.2 system-ui, sans-serif;
+      min-block-size: 28px;
+      padding: 4px 10px;
+    }
+
+    .rrui-btn {
+      align-items: center;
+      background: var(--rrui-pill-bg);
+      border: 1px solid var(--rrui-border);
+      border-radius: 8px;
+      color: var(--rrui-pill-text);
+      cursor: pointer;
+      display: inline-flex;
+      font: 600 12px/1.2 system-ui, sans-serif;
+      gap: 4px;
+      min-block-size: 32px;
+      padding: 5px 11px;
+      text-decoration: none;
+    }
+
+    @media (pointer: coarse) {
+      .rrui-btn {
+        min-block-size: 38px;
+        padding: 7px 12px;
+      }
+    }
+
+    .rrui-btn--primary {
+      background: var(--rrui-primary);
+      border-color: var(--rrui-primary);
+      color: #fff;
+    }
+
+    .rrui-copy-code-wrap {
+      display: flex;
+      justify-content: flex-end;
+      margin-top: 6px;
+    }
+
+    /* ==========================================================================
+       6. 原生 <dialog> 灯箱 (封面原图查看) & 黑名单管理模态框
+       ========================================================================== */
+    dialog.rrui-modal {
+      background: #111827;
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      border-radius: 16px;
+      box-shadow: 0 24px 80px rgba(0, 0, 0, 0.6);
+      box-sizing: border-box;
+      color: #f9fafb;
+      color-scheme: dark;
+      margin: auto;
+      max-height: min(88dvh, 760px);
+      max-width: min(94vw, 560px);
+      padding: 16px;
+      width: 560px;
+    }
+
+    dialog.rrui-modal[open] {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    dialog.rrui-modal--lightbox {
+      align-items: center;
+      background: rgba(11, 15, 25, 0.96);
+      max-height: 92dvh;
+      max-width: min(95vw, 860px);
+      width: fit-content;
+    }
+
+    dialog.rrui-modal:modal {
+      overscroll-behavior: contain;
+    }
+
+    dialog.rrui-modal::backdrop {
+      backdrop-filter: blur(4px);
+      background: rgba(0, 0, 0, 0.68);
+      overflow: hidden;
+      overscroll-behavior: contain;
+    }
+
+    .rrui-lightbox-img {
+      border-radius: 10px;
+      max-height: calc(92dvh - 88px);
+      max-width: 100%;
+      object-fit: contain;
+    }
+
+    .rrui-modal-bar {
       align-items: center;
       display: flex;
       flex-wrap: wrap;
       gap: 8px;
-      justify-content: center;
-      margin: 16px auto 10px;
-      max-width: min(100%, 720px);
-      padding: 0 12px;
+      justify-content: space-between;
+      width: 100%;
     }
 
-    .rrui-pager button,
-    .rrui-pager input {
-      background: #e5e7eb;
-      border: 1px solid rgba(17, 24, 39, 0.12);
+    .rrui-modal-title {
+      font: 700 16px/1.3 system-ui, sans-serif;
+      margin: 0;
+    }
+
+    .rrui-dark-input {
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      border-radius: 8px;
+      box-sizing: border-box;
+      color: #fff;
+      flex: 1 1 160px;
+      font: 16px/1.3 system-ui, sans-serif;
+      min-block-size: 36px;
+      padding: 6px 10px;
+    }
+
+    .rrui-block-section {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .rrui-block-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      max-height: 110px;
+      overflow-y: auto;
+    }
+
+    .rrui-block-chip {
+      align-items: center;
+      background: rgba(244, 63, 94, 0.18);
+      border: 1px solid rgba(251, 113, 133, 0.42);
+      border-radius: 999px;
+      color: #fecdd3;
+      display: inline-flex;
+      font: 600 12px/1.2 system-ui, sans-serif;
+      gap: 5px;
+      padding: 4px 10px;
+    }
+
+    .rrui-block-chip button {
+      background: transparent;
+      border: 0;
+      color: #fff;
+      cursor: pointer;
+      font: 700 13px/1 system-ui, sans-serif;
+      padding: 0 2px;
+    }
+
+    /* ==========================================================================
+       7. 增强分页栏 & 右侧悬浮回顶/到底按钮 (桌面 + 手机底部安全区适配)
+       ========================================================================== */
+    .rrp-pager,
+    .rrp-scroll-controls,
+    .rrui-native-hidden {
+      display: none !important;
+    }
+
+    nav.rrui-pager-nav {
+      contain: layout style;
+      margin: 18px auto 14px;
+      max-width: min(100%, 760px);
+      padding: 0 10px;
+    }
+
+    .rrui-pager-form {
+      align-items: center;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+      justify-content: center;
+    }
+
+    .rrui-pager-form button,
+    .rrui-pager-form input.rrui-page-input {
+      background: var(--rrui-pill-bg);
+      border: 1px solid var(--rrui-border);
       border-radius: 999px;
       box-sizing: border-box;
-      color: #1f2937;
+      color: var(--rrui-pill-text);
       flex: 0 0 auto;
-      font: 600 13px/1.2 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      height: 36px;
+      font: 600 13px/1.2 system-ui, -apple-system, sans-serif;
+      min-block-size: 36px;
       white-space: nowrap;
     }
 
-    .rrui-pager button {
-      cursor: pointer;
-      min-width: 36px;
-      padding: 0 13px;
+    @media (pointer: coarse) {
+      .rrui-pager-form button,
+      .rrui-pager-form input.rrui-page-input {
+        min-block-size: 42px;
+      }
     }
 
-    .rrui-pager button:disabled {
+    .rrui-pager-form button {
+      cursor: pointer;
+      min-inline-size: 36px;
+      padding: 0 12px;
+    }
+
+    .rrui-pager-form button:disabled {
       cursor: not-allowed;
       opacity: 0.45;
     }
 
-    .rrui-pager .rrui-page-current:disabled {
-      background: #f43f5e;
-      border-color: #fb7185;
+    .rrui-pager-form button[aria-current="page"] {
+      background: var(--rrui-accent);
+      border-color: var(--rrui-accent-border);
       color: #fff;
+      cursor: default;
       opacity: 1;
     }
 
-    .rrui-pager input {
+    .rrui-pager-form input.rrui-page-input {
+      field-sizing: content;
+      font-size: 16px;
       max-width: 120px;
-      min-width: 42px;
-      padding: 0 10px;
+      min-width: 48px;
+      padding: 0 12px;
       text-align: center;
-      width: auto;
     }
 
-    .rrui-pager input::-webkit-inner-spin-button,
-    .rrui-pager input::-webkit-outer-spin-button {
+    .rrui-pager-form input.rrui-page-input::-webkit-inner-spin-button,
+    .rrui-pager-form input.rrui-page-input::-webkit-outer-spin-button {
       -webkit-appearance: none;
       margin: 0;
     }
 
     .rrui-page-label {
-      color: rgba(17, 24, 39, 0.72);
-      font: 600 13px/1.2 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      color: var(--rrui-text-muted);
+      font: 600 13px/1.2 system-ui, sans-serif;
     }
 
     .rrui-jump-row {
@@ -117,28 +1049,30 @@
     }
 
     .rrui-scroll-controls {
-      bottom: 92px;
+      bottom: calc(82px + env(safe-area-inset-bottom, 0px));
+      contain: layout style;
       display: flex;
       flex-direction: column;
       gap: 8px;
       position: fixed;
-      right: 16px;
+      right: max(16px, env(safe-area-inset-right, 0px));
       z-index: 9999;
     }
 
     .rrui-scroll-controls button {
       align-items: center;
-      background: #e5e7eb;
-      border: 1px solid rgba(17, 24, 39, 0.14);
+      background: var(--rrui-pill-bg);
+      border: 1px solid var(--rrui-border);
       border-radius: 999px;
-      box-shadow: 0 8px 22px rgba(15, 23, 42, 0.16);
-      color: #374151;
+      box-shadow: 0 8px 22px rgba(15, 23, 42, 0.22);
+      color: var(--rrui-pill-text);
       cursor: pointer;
       display: flex;
-      font: 800 18px/1 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font: 800 18px/1 system-ui, sans-serif;
       height: 44px;
       justify-content: center;
-      min-width: 44px;
+      min-block-size: 44px;
+      min-inline-size: 44px;
       padding: 0;
       width: 44px;
     }
@@ -150,30 +1084,70 @@
 
     @media (max-width: 640px) {
       .rrui-scroll-controls {
-        bottom: 82px;
-        right: 10px;
+        bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+        right: max(10px, env(safe-area-inset-right, 0px));
       }
+    }
+
+    .rrui-toast {
+      backdrop-filter: blur(8px);
+      background: rgba(17, 24, 39, 0.92);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      border-radius: 999px;
+      bottom: calc(74px + env(safe-area-inset-bottom, 0px));
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+      color: #fff;
+      font: 600 13px/1.3 system-ui, sans-serif;
+      left: 50%;
+      max-width: 88vw;
+      padding: 8px 16px;
+      pointer-events: none;
+      position: fixed;
+      text-align: center;
+      transform: translateX(-50%);
+      z-index: 2147483647;
     }
   `;
 
-  let pager;
+  let pagerNav;
+  let pagerForm;
   let scrollControls;
+  let themeButton;
+  let blockNavButton;
+  let skipLink;
+  let sortGroup;
+  let nsfwQuickBtn;
+  let queryBar;
+  let blockedBanner;
+  let creatorToolbar;
+  let lightboxDialog;
+  let blockDialog;
   let scheduled = false;
   let scrollScheduled = false;
-  const FILTER_PARAMS = ['sort', 'mode', 'nsfw'];
+  let lastSyncedUrl = '';
+  let toastTimer = null;
 
-  addStyle(css);
+  injectStyle(css);
   repairCurrentUrl();
+
   ready(() => {
-    render();
+    setupCrossTabSync();
+    parseSsrInlineCardData();
+    ensureSkipLink();
     ensureScrollControls();
+    runEnhancements();
     updateScrollControls();
     observe();
     patchHistory();
-    document.addEventListener('click', normalizeLinkNavigation, true);
+
+    document.addEventListener('click', handleGlobalClick, true);
+    document.addEventListener('keydown', handleGlobalKeydown, true);
     window.addEventListener('scroll', scheduleScrollControls, { passive: true });
-    window.addEventListener('resize', scheduleScrollControls);
-    window.addEventListener('popstate', scheduleRender);
+    window.addEventListener('resize', scheduleScrollControls, { passive: true });
+    window.addEventListener('popstate', scheduleEnhancements);
+    if (window.matchMedia) {
+      window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', updateThemeButtonLabel);
+    }
   });
 
   function ready(callback) {
@@ -184,40 +1158,1818 @@
     document.addEventListener('DOMContentLoaded', callback, { once: true });
   }
 
-  function render() {
+  function injectStyle(text) {
+    if (typeof GM_addStyle === 'function') {
+      try {
+        GM_addStyle(text);
+        return;
+      } catch (_) {
+        // Fallback below
+      }
+    }
+    const style = document.createElement('style');
+    style.textContent = text;
+    (document.head || document.documentElement).append(style);
+  }
+
+  function showToast(msg) {
+    let node = document.querySelector('.rrui-toast');
+    if (!node) {
+      node = document.createElement('div');
+      node.className = 'rrui-toast';
+      node.setAttribute('role', 'status');
+      node.setAttribute('aria-live', 'polite');
+      document.body.append(node);
+    }
+    node.textContent = msg;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      if (node) node.remove();
+    }, 2200);
+  }
+
+  /* ==========================================================================
+     1. 极速预连接 (修复连接池不匹配) & 原站硬编码下载文件名修复
+     ========================================================================== */
+
+  function injectNoCorsPreconnect(origin) {
+    // 重要：普通 <img src="..."> 走 No-CORS 连接池，切勿设置 crossOrigin="anonymous"，否则连接无法复用
+    if (document.querySelector(`link[rel="preconnect"][href="${origin}"]`)) return;
+    const link = document.createElement('link');
+    link.rel = 'preconnect';
+    link.href = origin;
+    (document.head || document.documentElement).append(link);
+  }
+
+  function fixHardcodedV2PngDownloadFilename() {
+    // 修复原站 7.C2gBGQXU.js 中 Download as V2 PNG (Pure) 硬编码 u.download = "charactercard.png" 的问题
+    const origClick = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function patchedAnchorClick() {
+      try {
+        if (this.download === 'charactercard.png' && /^\/(character|preset|module)\//.test(location.pathname)) {
+          const titleFromDoc = document.title.replace(/^RisuRealm\s*-\s*/i, '').trim();
+          const safe = String(titleFromDoc || 'charactercard').replace(/[\\/:*?"<>|]+/g, '_').slice(0, 120);
+          if (safe && safe !== 'RisuRealm Standalone') {
+            this.download = `${safe}_v2.png`;
+          }
+        }
+      } catch (_) {
+        // Ignore
+      }
+      return origClick.apply(this, arguments);
+    };
+  }
+
+  /* ==========================================================================
+     2. SSR 内联数据提取 + SvelteKit __data.json 解包 + 日期/Proton 链接解析
+     ========================================================================== */
+
+  function storeCardMeta(card) {
+    if (!card || typeof card !== 'object' || !card.id) return;
+    const prev = cardMetaMap.get(card.id) || {};
+    const desc = card.desc ?? prev.desc ?? '';
+    const rawDate = Number(card.date ?? prev.date ?? 0);
+    cardMetaMap.set(card.id, {
+      authorname: card.authorname ?? prev.authorname ?? '',
+      changelogDate: parseLatestChangelogDate(desc),
+      creator: card.creator ?? prev.creator ?? '',
+      date: rawDate,
+      desc,
+      download: String(card.download ?? prev.download ?? ''),
+      downloadNum: parseDownloadCount(card.download ?? prev.download ?? ''),
+      extUrls: extractUrlsFromText(desc),
+      hasAsset: Boolean(card.hasAsset ?? prev.hasAsset),
+      hasEmotion: Boolean(card.hasEmotion ?? prev.hasEmotion),
+      haslore: Boolean(card.haslore ?? prev.haslore),
+      hidden: Number(card.hidden ?? prev.hidden ?? 0),
+      id: String(card.id),
+      img: card.img ?? prev.img ?? '',
+      license: card.license ?? prev.license ?? '',
+      name: card.name ?? prev.name ?? '',
+      original: card.original ?? prev.original ?? '',
+      protonUrls: extractProtonUrls(desc),
+      tags: Array.isArray(card.tags) ? card.tags : (prev.tags || []),
+      type: card.type ?? prev.type ?? 'normal',
+      uploadDateInfo: decodeRealmEpochMinutes(rawDate),
+    });
+  }
+
+  /**
+   * 破译 RisuRealm `date` 字段：单位为 Unix 纪元分钟数 (`Math.floor(Date.now() / 60000)`)
+   */
+  function decodeRealmEpochMinutes(epochMin) {
+    const n = Number(epochMin || 0);
+    if (!Number.isFinite(n) || n <= 20000000) return null;
+    const ms = n * 60000;
+    const dt = new Date(ms);
+    if (Number.isNaN(dt.getTime())) return null;
+
+    const yyyy = dt.getFullYear();
+    const mm = String(dt.getMonth() + 1).padStart(2, '0');
+    const dd = String(dt.getDate()).padStart(2, '0');
+    const hh = String(dt.getHours()).padStart(2, '0');
+    const mi = String(dt.getMinutes()).padStart(2, '0');
+    const ymd = `${yyyy}-${mm}-${dd}`;
+    const full = `${ymd} ${hh}:${mi}`;
+
+    const diffMin = Math.max(0, Math.floor((Date.now() - ms) / 60000));
+    let shortLabel = ymd;
+    if (diffMin < 60) {
+      shortLabel = diffMin <= 1 ? '刚刚' : `${diffMin}分钟前`;
+    } else if (diffMin < 1440) {
+      shortLabel = `${Math.floor(diffMin / 60)}小时前`;
+    } else if (diffMin < 4320) {
+      shortLabel = `${Math.floor(diffMin / 1440)}天前 (${mm}-${dd})`;
+    }
+
+    return { full, ms, shortLabel, ymd };
+  }
+
+  /**
+   * 从卡片简介中识别作者手写的最新更新日志日期（支持 2026-12-08 / 2026.12.08 / 20261208 / 26.12.08 / 25/01/2025 等常见韩英日格式）
+   */
+  function parseLatestChangelogDate(desc) {
+    if (!desc) return '';
+    const text = String(desc);
+    const candidates = [];
+
+    const pushIfValid = (y, m, d) => {
+      const year = y < 100 ? 2000 + y : y;
+      if (year < 2023 || year > 2030) return;
+      if (m < 1 || m > 12 || d < 1 || d > 31) return;
+      const ymd = `${year}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      // 忽略明显超前当前时间超过 2 天的虚构世界观年份
+      if (new Date(`${ymd}T00:00:00`).getTime() > Date.now() + 2 * 86400000) return;
+      candidates.push(ymd);
+    };
+
+    // 1. YYYY-MM-DD / YYYY.MM.DD / YYYY/MM/DD
+    for (const m of text.matchAll(/\b(202[3-9])[./-](\d{1,2})[./-](\d{1,2})\b/g)) {
+      pushIfValid(Number(m[1]), Number(m[2]), Number(m[3]));
+    }
+    // 2. 紧凑 8 位日期 YYYYMMDD (如 20261205)
+    for (const m of text.matchAll(/\b(202[3-9])(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])\b/g)) {
+      pushIfValid(Number(m[1]), Number(m[2]), Number(m[3]));
+    }
+    // 3. 韩文作者常用的两位年份 YY.MM.DD / YY-MM-DD (如 26.12.08)
+    for (const m of text.matchAll(/(?:^|[\s([*-])(2[4-9])[.-](0[1-9]|1[0-2])[.-](0[1-9]|[12]\d|3[01])(?=$|[\s)\]*:-])/gm)) {
+      pushIfValid(Number(m[1]), Number(m[2]), Number(m[3]));
+    }
+    // 4. 欧美格式 DD/MM/YYYY
+    for (const m of text.matchAll(/\b(0?[1-9]|[12]\d|3[01])\/(0?[1-9]|1[0-2])\/(202[3-9])\b/g)) {
+      pushIfValid(Number(m[3]), Number(m[2]), Number(m[1]));
+    }
+
+    if (!candidates.length) return '';
+    candidates.sort();
+    return candidates[candidates.length - 1];
+  }
+
+  function parseDownloadCount(str) {
+    const raw = String(str || '').trim().toLowerCase().replace(/,/g, '');
+    if (!raw) return 0;
+    const m = raw.match(/^([\d.]+)\s*([km])?$/);
+    if (!m) return Number(raw) || 0;
+    const base = parseFloat(m[1]) || 0;
+    if (m[2] === 'm') return base * 1000000;
+    if (m[2] === 'k') return base * 1000;
+    return base;
+  }
+
+  function extractUrlsFromText(text) {
+    if (!text) return [];
+    const matches = String(text).match(/https?:\/\/[^\s<>"')\]}]+/g) || [];
+    const seen = new Set();
+    return matches
+      .map((u) => u.replace(/[.,;!?]+$/, ''))
+      .filter((u) => {
+        if (u.includes('creativecommons.org') || u.includes('sv.risuai.xyz')) return false;
+        if (seen.has(u)) return false;
+        seen.add(u);
+        return true;
+      })
+      .slice(0, 6);
+  }
+
+  function extractProtonUrls(text) {
+    return extractUrlsFromText(text).filter((u) => {
+      try {
+        return new URL(u).hostname.toLowerCase().endsWith('drive.proton.me');
+      } catch (_) {
+        return u.toLowerCase().includes('drive.proton.me');
+      }
+    });
+  }
+
+  function parseSsrInlineCardData() {
+    document.querySelectorAll('script:not([src])').forEach((script) => {
+      const text = script.textContent || '';
+      if (!text.includes('__sveltekit_') || (!text.includes('cards:') && !text.includes('card:') && !text.includes('characterResult:'))) return;
+      const startIdx = text.indexOf('data: [null,');
+      const usesIdx = text.lastIndexOf('form:');
+      if (startIdx === -1 || usesIdx === -1 || usesIdx <= startIdx) return;
+
+      const snippet = text.slice(startIdx + 6, usesIdx).trim().replace(/,\s*$/, '');
+      try {
+        // eslint-disable-next-line no-new-func
+        const parsed = Function(`"use strict"; return (${snippet});`)();
+        if (Array.isArray(parsed)) {
+          parsed.forEach((entry) => {
+            const payload = entry && entry.data;
+            if (!payload) return;
+            if (Array.isArray(payload.cards)) payload.cards.forEach(storeCardMeta);
+            if (payload.card) storeCardMeta(payload.card);
+            if (Array.isArray(payload.characterResult)) payload.characterResult.forEach(storeCardMeta);
+          });
+        }
+      } catch (_) {
+        // Ignore non-matching inline script
+      }
+    });
+    if (cardMetaMap.size) {
+      window.dispatchEvent(new CustomEvent('rrui:meta-updated'));
+    }
+  }
+
+  function unflattenSvelteData(table, index = 0, memo = new Map()) {
+    if (!Array.isArray(table) || index < 0 || index >= table.length) return null;
+    if (memo.has(index)) return memo.get(index);
+    const raw = table[index];
+    if (raw === null || typeof raw !== 'object') return raw;
+    if (Array.isArray(raw)) {
+      const arr = [];
+      memo.set(index, arr);
+      raw.forEach((ref) => {
+        arr.push(typeof ref === 'number' ? unflattenSvelteData(table, ref, memo) : ref);
+      });
+      return arr;
+    }
+    const obj = {};
+    memo.set(index, obj);
+    Object.entries(raw).forEach(([k, ref]) => {
+      obj[k] = typeof ref === 'number' ? unflattenSvelteData(table, ref, memo) : ref;
+    });
+    return obj;
+  }
+
+  function ingestSvelteDataJson(json) {
+    if (!json || !Array.isArray(json.nodes)) return;
+    json.nodes.forEach((node) => {
+      if (!node || node.type !== 'data' || !Array.isArray(node.data)) return;
+      const root = unflattenSvelteData(node.data, 0);
+      if (!root || typeof root !== 'object') return;
+      if (Array.isArray(root.cards)) root.cards.forEach(storeCardMeta);
+      if (root.card) storeCardMeta(root.card);
+      if (Array.isArray(root.characterResult)) root.characterResult.forEach(storeCardMeta);
+    });
+    window.dispatchEvent(new CustomEvent('rrui:meta-updated'));
+    scheduleEnhancements();
+  }
+
+  function hookSvelteDataFetch() {
+    const targetWin = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+    if (!targetWin.fetch || targetWin.fetch.__rruiHooked) return;
+    const origFetch = targetWin.fetch;
+    const wrappedFetch = async function (...args) {
+      const response = await origFetch.apply(this, args);
+      try {
+        const reqUrl = typeof args[0] === 'string' ? args[0] : (args[0] && args[0].url) || '';
+        if (reqUrl.includes('__data.json')) {
+          response.clone().json().then(ingestSvelteDataJson).catch(() => {});
+        }
+      } catch (_) {
+        // Ignore
+      }
+      return response;
+    };
+    wrappedFetch.__rruiHooked = true;
+    try {
+      targetWin.fetch = wrappedFetch;
+    } catch (_) {
+      // Ignore read-only fetch
+    }
+  }
+
+  /* ==========================================================================
+     3. 跨标签页同步：三态主题 + 本地黑名单屏蔽器 (作者 / Tag / 关键词)
+     ========================================================================== */
+
+  function setupCrossTabSync() {
+    if (typeof GM_addValueChangeListener === 'function') {
+      try {
+        GM_addValueChangeListener(BLOCKLIST_KEY, (_k, _o, newVal, remote) => {
+          if (!remote) return;
+          blocklist = normalizeBlocklist(newVal);
+          updateBlockNavButton();
+          scheduleEnhancements();
+          if (blockDialog && blockDialog.open) renderBlockDialogBody();
+        });
+      } catch (_) {
+        // Ignore
+      }
+    }
+
+    if (typeof BroadcastChannel === 'function') {
+      try {
+        blockChannel = new BroadcastChannel(BROADCAST_NAME);
+        blockChannel.addEventListener('message', (event) => {
+          const data = event && event.data;
+          if (!data || data.sender === TAB_ID) return;
+          if (data.type === 'blocklist') {
+            blocklist = readBlocklist();
+            updateBlockNavButton();
+            scheduleEnhancements();
+            if (blockDialog && blockDialog.open) renderBlockDialogBody();
+          } else if (data.type === 'theme') {
+            applyStoredThemeToMeta(ensureColorSchemeMeta());
+            updateThemeButtonLabel();
+          }
+        });
+      } catch (_) {
+        blockChannel = null;
+      }
+    }
+
+    window.addEventListener('storage', (event) => {
+      if (event.key === THEME_STORAGE_KEY) {
+        applyStoredThemeToMeta(ensureColorSchemeMeta());
+        updateThemeButtonLabel();
+      } else if (event.key === BLOCKLIST_KEY) {
+        blocklist = readBlocklist();
+        updateBlockNavButton();
+        scheduleEnhancements();
+        if (blockDialog && blockDialog.open) renderBlockDialogBody();
+      }
+    });
+  }
+
+  function broadcastSync(type) {
+    if (!blockChannel) return;
+    try {
+      blockChannel.postMessage({ sender: TAB_ID, ts: Date.now(), type });
+    } catch (_) {
+      // Ignore
+    }
+  }
+
+  function normalizeBlocklist(raw) {
+    let parsed = raw;
+    if (typeof raw === 'string') {
+      try {
+        parsed = JSON.parse(raw);
+      } catch (_) {
+        parsed = null;
+      }
+    }
+    const clean = (arr) => Array.from(new Set(
+      (Array.isArray(arr) ? arr : [])
+        .map((s) => String(s || '').trim())
+        .filter(Boolean)
+    ));
+    return {
+      authors: clean(parsed && parsed.authors),
+      keywords: clean(parsed && parsed.keywords),
+      tags: clean(parsed && parsed.tags),
+    };
+  }
+
+  function readBlocklist() {
+    try {
+      if (typeof GM_getValue === 'function') {
+        const val = GM_getValue(BLOCKLIST_KEY, null);
+        if (val != null) return normalizeBlocklist(val);
+      }
+    } catch (_) {
+      // Fall through
+    }
+    try {
+      return normalizeBlocklist(localStorage.getItem(BLOCKLIST_KEY));
+    } catch (_) {
+      return { authors: [], keywords: [], tags: [] };
+    }
+  }
+
+  function writeBlocklist(next) {
+    blocklist = normalizeBlocklist(next);
+    const raw = JSON.stringify(blocklist);
+    try {
+      if (typeof GM_setValue === 'function') GM_setValue(BLOCKLIST_KEY, raw);
+    } catch (_) {
+      // Ignore
+    }
+    try {
+      localStorage.setItem(BLOCKLIST_KEY, raw);
+    } catch (_) {
+      // Ignore
+    }
+    broadcastSync('blocklist');
+    updateBlockNavButton();
+    scheduleEnhancements();
+    if (blockDialog && blockDialog.open) renderBlockDialogBody();
+  }
+
+  function addBlockItem(category, value) {
+    const trimmed = String(value || '').trim();
+    if (!trimmed) return;
+    const latest = readBlocklist();
+    const list = latest[category] || [];
+    if (list.some((x) => x.toLowerCase() === trimmed.toLowerCase())) return;
+    latest[category] = [...list, trimmed];
+    writeBlocklist(latest);
+    showToast(`已加入屏蔽：${trimmed}`);
+  }
+
+  function removeBlockItem(category, value) {
+    const latest = readBlocklist();
+    latest[category] = (latest[category] || []).filter((x) => x.toLowerCase() !== String(value).toLowerCase());
+    writeBlocklist(latest);
+  }
+
+  function ensureColorSchemeMeta() {
+    let meta = document.querySelector('meta[name="color-scheme"]');
+    if (!meta) {
+      meta = document.createElement('meta');
+      meta.name = 'color-scheme';
+      meta.content = 'light dark';
+      (document.head || document.documentElement).prepend(meta);
+    }
+    return meta;
+  }
+
+  function readStoredTheme() {
+    try {
+      const val = localStorage.getItem(THEME_STORAGE_KEY);
+      return val === 'light' || val === 'dark' ? val : 'system';
+    } catch (_) {
+      return 'system';
+    }
+  }
+
+  function writeStoredTheme(mode) {
+    try {
+      if (mode === 'light' || mode === 'dark') localStorage.setItem(THEME_STORAGE_KEY, mode);
+      else localStorage.removeItem(THEME_STORAGE_KEY);
+    } catch (_) {
+      // Ignore
+    }
+    applyStoredThemeToMeta(ensureColorSchemeMeta(), mode);
+    updateThemeButtonLabel();
+    broadcastSync('theme');
+  }
+
+  function applyStoredThemeToMeta(meta, explicitMode) {
+    const mode = explicitMode || readStoredTheme();
+    meta.content = mode === 'light' ? 'light' : mode === 'dark' ? 'dark' : 'light dark';
+  }
+
+  function cycleTheme() {
+    const current = readStoredTheme();
+    const next = current === 'system' ? 'dark' : current === 'dark' ? 'light' : 'system';
+    writeStoredTheme(next);
+  }
+
+  function ensureTopNavControls() {
+    const navList = document.querySelector('.bg-blue-700 nav ul');
+    if (!navList) return;
+
+    if (!blockNavButton || !blockNavButton.isConnected) {
+      const liBlock = document.createElement('li');
+      liBlock.style.display = 'flex';
+      liBlock.style.alignItems = 'center';
+      blockNavButton = document.createElement('button');
+      blockNavButton.type = 'button';
+      blockNavButton.className = 'rrui-nav-btn';
+      blockNavButton.addEventListener('click', openBlockDialog);
+      liBlock.append(blockNavButton);
+      navList.append(liBlock);
+    }
+    updateBlockNavButton();
+
+    if (!themeButton || !themeButton.isConnected) {
+      const liTheme = document.createElement('li');
+      liTheme.style.display = 'flex';
+      liTheme.style.alignItems = 'center';
+      themeButton = document.createElement('button');
+      themeButton.type = 'button';
+      themeButton.className = 'rrui-nav-btn';
+      themeButton.addEventListener('click', cycleTheme);
+      liTheme.append(themeButton);
+      navList.append(liTheme);
+    }
+    updateThemeButtonLabel();
+  }
+
+  function updateBlockNavButton() {
+    if (!blockNavButton) return;
+    const total = blocklist.authors.length + blocklist.tags.length + blocklist.keywords.length;
+    const text = total > 0 ? `🚫 屏蔽(${total})` : '🚫 屏蔽';
+    if (blockNavButton.textContent !== text) blockNavButton.textContent = text;
+    blockNavButton.title = '管理作者 / Tag / 关键词本地屏蔽规则';
+    blockNavButton.setAttribute('aria-label', blockNavButton.title);
+  }
+
+  function updateThemeButtonLabel() {
+    if (!themeButton) return;
+    const mode = readStoredTheme();
+    const sysDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+    let text = '';
+    let labelText = '';
+    if (mode === 'dark') {
+      text = '🌙 深色';
+      labelText = '主题：深色（点击切换为浅色）';
+    } else if (mode === 'light') {
+      text = '☀️ 浅色';
+      labelText = '主题：浅色（点击切换为跟随系统）';
+    } else {
+      text = `🖥️ 自动(${sysDark ? '深' : '浅'})`;
+      labelText = `主题：跟随系统，当前${sysDark ? '深色' : '浅色'}（点击锁定深色）`;
+    }
+    if (themeButton.textContent !== text) themeButton.textContent = text;
+    themeButton.setAttribute('aria-label', labelText);
+    themeButton.title = labelText;
+  }
+
+  /* ==========================================================================
+     4. 一键直达排序栏 + 免进 Account 解锁 NSFW 按钮 + 创作者主页即时排序栏
+     ========================================================================== */
+
+  function hasNsfwCookie() {
+    return /(?:^|;\s*)nsfw=true(?:;|$)/.test(document.cookie || '');
+  }
+
+  function enhanceSortBar() {
+    if (!isListPage()) {
+      if (sortGroup) sortGroup.remove();
+      sortGroup = null;
+      if (nsfwQuickBtn) nsfwQuickBtn.remove();
+      nsfwQuickBtn = null;
+      return;
+    }
+
+    const filterRow = Array.from(document.querySelectorAll('div.flex.w-full.flex-wrap.mt-2'))
+      .find((row) => row.querySelector('div.border-l'));
+    if (!filterRow) return;
+
+    const divider = filterRow.querySelector('div.border-l');
+    const nativeNsfwBtn = Array.from(filterRow.children).find((el) => (
+      el.tagName === 'BUTTON' && ['NSFW', 'SFW'].includes((el.textContent || '').trim())
+    ));
+    const nativeSortBtn = Array.from(filterRow.children).find((el) => (
+      el.tagName === 'BUTTON'
+      && el !== nativeNsfwBtn
+      && (el.compareDocumentPosition(divider) & Node.DOCUMENT_POSITION_FOLLOWING)
+    ));
+
+    if (nativeSortBtn) nativeSortBtn.classList.add('rrui-native-sort-hidden');
+    if (nativeNsfwBtn) nativeNsfwBtn.classList.add('rrui-native-sort-hidden');
+
+    const url = new URL(location.href);
+    const nsfwActive = url.searchParams.get('nsfw') === 'true';
+
+    // 免去 /account 页面：直接一键写 Cookie: nsfw=true 并切换 URL ?nsfw=true
+    if (!nsfwQuickBtn || !nsfwQuickBtn.isConnected) {
+      nsfwQuickBtn = document.createElement('button');
+      nsfwQuickBtn.type = 'button';
+      nsfwQuickBtn.className = 'rrui-nsfw-btn';
+      nsfwQuickBtn.addEventListener('click', () => {
+        const cur = new URL(location.href);
+        const turningOn = cur.searchParams.get('nsfw') !== 'true';
+        if (turningOn) {
+          if (!hasNsfwCookie()) {
+            if (!confirm('开启 NSFW 内容显示？（需确认您所在地区法律允许浏览成人向内容）')) return;
+          }
+          document.cookie = 'nsfw=true; path=/; max-age=31536000; SameSite=Lax';
+          cur.searchParams.set('nsfw', 'true');
+        } else {
+          cur.searchParams.delete('nsfw');
+        }
+        cur.searchParams.set('page', '1');
+        normalizeListQuery(cur);
+        location.href = cur.href;
+      });
+      filterRow.insertBefore(nsfwQuickBtn, divider);
+    }
+    nsfwQuickBtn.textContent = nsfwActive ? '🔞 NSFW: 开' : '🛡️ SFW';
+    nsfwQuickBtn.setAttribute('aria-pressed', String(nsfwActive));
+    nsfwQuickBtn.title = nsfwActive ? '当前显示 NSFW 内容，点击切回 SFW' : '当前仅显示 SFW，点击一键开启 NSFW';
+
+    if (!sortGroup || !sortGroup.isConnected) {
+      sortGroup = document.createElement('div');
+      sortGroup.className = 'rrui-sort-group';
+      sortGroup.setAttribute('role', 'group');
+      sortGroup.setAttribute('aria-label', '排序方式');
+      filterRow.insertBefore(sortGroup, divider);
+    }
+
+    const hasSortParam = url.searchParams.has('sort');
+    const rawSort = url.searchParams.get('sort');
+    const page = currentPage();
+    const activeSort = !hasSortParam ? (page > 1 ? '' : 'recommended') : rawSort;
+
+    const stateKey = `${activeSort}:${page}`;
+    if (sortGroup.dataset.rruiSortState === stateKey) return;
+    sortGroup.dataset.rruiSortState = stateKey;
+
+    sortGroup.innerHTML = '';
+    const options = [
+      { key: 'recommended', label: '推荐' },
+      { key: '', label: '最新' },
+      { key: 'trending', label: '趋势' },
+      { key: 'downloads', label: '下载量' },
+    ];
+
+    options.forEach((opt) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'rrui-sort-btn';
+      btn.textContent = opt.label;
+      btn.setAttribute('aria-pressed', String(activeSort === opt.key));
+      btn.addEventListener('click', () => {
+        const nextUrl = new URL(location.href);
+        nextUrl.searchParams.set('sort', opt.key);
+        nextUrl.searchParams.set('page', '1');
+        normalizeListQuery(nextUrl);
+        location.href = nextUrl.href;
+      });
+      sortGroup.append(btn);
+    });
+  }
+
+  function isCreatorPage() {
+    return /^\/creator\/[^/]+/.test(location.pathname);
+  }
+
+  function enhanceCreatorPage() {
+    if (!isCreatorPage()) {
+      if (creatorToolbar) creatorToolbar.remove();
+      creatorToolbar = null;
+      return;
+    }
+
+    const grid = document.querySelector('div.container div.grid');
+    const projectsHeading = grid && grid.previousElementSibling;
+    if (!grid || !projectsHeading) return;
+
+    Array.from(grid.children).forEach((el, idx) => {
+      if (!el.dataset.rruiOrigIdx) el.dataset.rruiOrigIdx = String(idx);
+    });
+
+    if (!creatorToolbar || !creatorToolbar.isConnected) {
+      creatorToolbar = document.createElement('div');
+      creatorToolbar.className = 'rrui-creator-toolbar';
+      projectsHeading.insertAdjacentElement('afterend', creatorToolbar);
+
+      const modes = [
+        { key: 'default', label: '默认顺序' },
+        { key: 'latest', label: '最新上传' },
+        { key: 'downloads', label: '最高下载' },
+        { key: 'proton', label: '仅看含 Proton 盘' },
+      ];
+
+      modes.forEach((m) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'rrui-sort-btn';
+        b.dataset.sortKey = m.key;
+        b.textContent = m.label;
+        b.addEventListener('click', () => {
+          creatorSortMode = m.key;
+          applyCreatorSortAndFilter(grid);
+        });
+        creatorToolbar.append(b);
+      });
+
+      const inp = document.createElement('input');
+      inp.type = 'search';
+      inp.className = 'rrui-creator-search';
+      inp.placeholder = '过滤该作者的作品名 / Tag...';
+      inp.value = creatorFilterText;
+      inp.addEventListener('input', () => {
+        creatorFilterText = inp.value;
+        applyCreatorSortAndFilter(grid);
+      });
+      creatorToolbar.append(inp);
+    }
+
+    applyCreatorSortAndFilter(grid);
+  }
+
+  function applyCreatorSortAndFilter(grid) {
+    if (!creatorToolbar || !grid) return;
+    creatorToolbar.querySelectorAll('button[data-sort-key]').forEach((b) => {
+      b.setAttribute('aria-pressed', String(b.dataset.sortKey === creatorSortMode));
+    });
+
+    const cards = Array.from(grid.querySelectorAll(':scope > a[href^="/character/"]'));
+    const q = creatorFilterText.trim().toLowerCase();
+
+    cards.forEach((card) => {
+      const m = (card.getAttribute('href') || '').match(/\/character\/([^/?#]+)/);
+      const meta = m ? cardMetaMap.get(m[1]) : null;
+      const protonOnlyFail = creatorSortMode === 'proton' && !(meta && meta.protonUrls && meta.protonUrls.length);
+      const textFail = q && !`${(meta && meta.name) || ''} ${(meta && meta.desc) || ''} ${card.textContent || ''}`.toLowerCase().includes(q);
+      card.classList.toggle('rrui-creator-filtered-out', Boolean(protonOnlyFail || textFail));
+    });
+
+    const sorted = [...cards].sort((a, b) => {
+      const idA = ((a.getAttribute('href') || '').match(/\/character\/([^/?#]+)/) || [])[1] || '';
+      const idB = ((b.getAttribute('href') || '').match(/\/character\/([^/?#]+)/) || [])[1] || '';
+      const mA = cardMetaMap.get(idA);
+      const mB = cardMetaMap.get(idB);
+      if (creatorSortMode === 'latest') {
+        return ((mB && mB.date) || 0) - ((mA && mA.date) || 0);
+      }
+      if (creatorSortMode === 'downloads') {
+        return ((mB && mB.downloadNum) || 0) - ((mA && mA.downloadNum) || 0);
+      }
+      return Number(a.dataset.rruiOrigIdx || 0) - Number(b.dataset.rruiOrigIdx || 0);
+    });
+
+    // 仅在顺序确实变化时移动节点，避免触发多余 MutationObserver
+    let orderDiff = false;
+    for (let i = 0; i < sorted.length; i += 1) {
+      if (grid.children[i] !== sorted[i]) {
+        orderDiff = true;
+        break;
+      }
+    }
+    if (orderDiff) sorted.forEach((node) => grid.append(node));
+  }
+
+  /* ==========================================================================
+     5. 多标签组合搜索构建栏 (手机/桌面均可一键追加、取反、移除 Tag)
+     ========================================================================== */
+
+  function navigateWithQueryTokens(tokens) {
+    const cleaned = tokens.map((t) => t.trim()).filter(Boolean).slice(0, 10);
+    const url = new URL(`${location.origin}/`);
+    const cur = new URL(location.href);
+    ['sort', 'mode', 'nsfw'].forEach((k) => {
+      if (cur.searchParams.has(k)) url.searchParams.set(k, cur.searchParams.get(k) || '');
+    });
+    if (cleaned.length) {
+      url.searchParams.set('q', cleaned.join(' ').slice(0, 200));
+    }
+    url.searchParams.set('page', '1');
+    normalizeListQuery(url);
+    location.href = url.href;
+  }
+
+  function modifySearchToken(tokenToApply, mode) {
+    const curQuery = new URL(location.href).searchParams.get('q') || '';
+    const tokens = curQuery.split(/\s+/).filter(Boolean);
+    const bare = tokenToApply.replace(/^!/, '');
+    const lowerBare = bare.toLowerCase();
+
+    const filtered = tokens.filter((t) => t.replace(/^!/, '').toLowerCase() !== lowerBare);
+    if (mode === 'replace') navigateWithQueryTokens([bare]);
+    else if (mode === 'append') {
+      filtered.push(bare);
+      navigateWithQueryTokens(filtered);
+    } else if (mode === 'exclude') {
+      filtered.push(`!${bare}`);
+      navigateWithQueryTokens(filtered);
+    } else if (mode === 'remove') {
+      navigateWithQueryTokens(filtered);
+    }
+  }
+
+  function renderActiveQueryBar() {
+    const filterRow = Array.from(document.querySelectorAll('div.flex.w-full.flex-wrap.mt-2'))
+      .find((row) => row.querySelector('div.border-l'));
+    if (!isListPage() || !filterRow) {
+      if (queryBar) queryBar.remove();
+      queryBar = null;
+      return;
+    }
+
+    if (!queryBar || !queryBar.isConnected) {
+      queryBar = document.createElement('div');
+      queryBar.className = 'rrui-query-bar';
+      filterRow.insertAdjacentElement('afterend', queryBar);
+    }
+
+    const q = (new URL(location.href).searchParams.get('q') || '').trim();
+    const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
+    if (queryBar.dataset.rruiQuery === q) return;
+    queryBar.dataset.rruiQuery = q;
+
+    queryBar.innerHTML = '';
+    const label = document.createElement('span');
+    label.className = 'rrui-query-label';
+    label.textContent = tokens.length ? '当前组合搜索:' : '高级搜索快捷词:';
+    queryBar.append(label);
+
+    tokens.forEach((tok) => {
+      const isNeg = tok.startsWith('!');
+      const chip = document.createElement('span');
+      chip.className = `rrui-query-chip${isNeg ? ' is-negated' : ''}`;
+      const txt = document.createElement('span');
+      txt.textContent = tok;
+
+      const flipBtn = document.createElement('button');
+      flipBtn.type = 'button';
+      flipBtn.textContent = isNeg ? '包含' : '!';
+      flipBtn.title = isNeg ? '切换为包含此条件' : '切换为排除此条件 (!)';
+      flipBtn.addEventListener('click', () => {
+        const next = tokens.map((t) => (t === tok ? (isNeg ? tok.slice(1) : `!${tok}`) : t));
+        navigateWithQueryTokens(next);
+      });
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.textContent = '×';
+      delBtn.title = '移除此搜索词';
+      delBtn.addEventListener('click', () => {
+        navigateWithQueryTokens(tokens.filter((t) => t !== tok));
+      });
+
+      chip.append(txt, flipBtn, delBtn);
+      queryBar.append(chip);
+    });
+
+    const quick = document.createElement('div');
+    quick.className = 'rrui-query-quick';
+    [
+      { action: () => modifySearchToken('desc:drive.proton.me', 'append'), label: '🌩️ 搜 Proton 盘卡', title: '搜索简介中带有 drive.proton.me 链接的卡片' },
+      { prefix: 'tag:', label: '+tag:' },
+      { prefix: 'author:', label: '+author:' },
+      { prefix: 'desc:', label: '+desc:' },
+      { prefix: '!', label: '+!排除' },
+    ].forEach((item) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = item.label;
+      if (item.title) b.title = item.title;
+      b.addEventListener('click', () => {
+        if (item.action) {
+          item.action();
+          return;
+        }
+        const visibleInput = Array.from(document.querySelectorAll('input[placeholder="Search"]'))
+          .find((el) => el.offsetParent !== null) || document.querySelector('input[placeholder="Search"]');
+        if (!visibleInput) return;
+        const cur = visibleInput.value.trim();
+        visibleInput.value = cur ? `${cur} ${item.prefix}` : item.prefix;
+        visibleInput.dispatchEvent(new Event('input', { bubbles: true }));
+        visibleInput.focus();
+      });
+      quick.append(b);
+    });
+
+    if (tokens.length > 0) {
+      const clearAll = document.createElement('button');
+      clearAll.type = 'button';
+      clearAll.textContent = '清空条件';
+      clearAll.addEventListener('click', () => navigateWithQueryTokens([]));
+      quick.append(clearAll);
+    }
+
+    queryBar.append(quick);
+  }
+
+  /* ==========================================================================
+     6. 卡片增强：上传日/更新日志日双显、Proton Drive 醒目标注、展开全文与图片零延迟优化
+     ========================================================================== */
+
+  function friendlyHostInfo(rawUrl) {
+    try {
+      const host = new URL(rawUrl).hostname.toLowerCase().replace(/^www\./, '');
+      if (host.endsWith('drive.proton.me')) {
+        return { isProton: true, label: '🌩️ Proton Drive 外链' };
+      }
+      if (host.includes('drive.google.com')) return { isProton: false, label: '🔗 Google Drive 外链' };
+      if (host.includes('mega.nz')) return { isProton: false, label: '🔗 MEGA 外链' };
+      if (host.includes('github.com')) return { isProton: false, label: '🔗 GitHub 链接' };
+      return { isProton: false, label: `🔗 ${host}` };
+    } catch (_) {
+      const isP = String(rawUrl).toLowerCase().includes('drive.proton.me');
+      return { isProton: isP, label: isP ? '🌩️ Proton Drive 外链' : '🔗 外部链接' };
+    }
+  }
+
+  function shortLicense(lic) {
+    if (!lic) return '';
+    if (lic === 'private') return '🔒 Private';
+    return String(lic).replace(/\s*4\.0$/, '');
+  }
+
+  function checkCardBlocked(meta, domTitle, domAuthor, domTags) {
+    const author = (meta && meta.authorname) || domAuthor || '';
+    const title = (meta && meta.name) || domTitle || '';
+    const desc = (meta && meta.desc) || '';
+    const tags = (meta && meta.tags && meta.tags.length ? meta.tags : domTags) || [];
+
+    if (author && blocklist.authors.some((a) => a.toLowerCase() === author.toLowerCase())) {
+      return `作者: ${author}`;
+    }
+    const lowerTags = new Set(tags.map((t) => String(t).toLowerCase()));
+    const hitTag = blocklist.tags.find((t) => lowerTags.has(t.toLowerCase()));
+    if (hitTag) return `Tag: ${hitTag}`;
+
+    const hay = `${title}\n${author}\n${desc}`.toLowerCase();
+    const hitKw = blocklist.keywords.find((kw) => hay.includes(kw.toLowerCase()));
+    if (hitKw) return `关键词: ${hitKw}`;
+    return '';
+  }
+
+  function buildMetaBadges(badgeRow, meta, fallbackProtonCount = 0) {
+    const protonCount = meta ? (meta.protonUrls ? meta.protonUrls.length : 0) : fallbackProtonCount;
+    const upYmd = (meta && meta.uploadDateInfo && meta.uploadDateInfo.ymd) || '';
+    const upLabel = (meta && meta.uploadDateInfo && meta.uploadDateInfo.shortLabel) || '';
+    const upFull = (meta && meta.uploadDateInfo && meta.uploadDateInfo.full) || '';
+    const logDate = (meta && meta.changelogDate) || '';
+    const sig = `${meta ? `${meta.download}|${upLabel}|${logDate}|${protonCount}|${meta.type}|${meta.haslore}|${meta.hasAsset}|${meta.hasEmotion}|${meta.license}` : `dom-proton:${protonCount}`}`;
+
+    if (badgeRow.dataset.rruiSig === sig) return;
+    badgeRow.dataset.rruiSig = sig;
+    badgeRow.innerHTML = '';
+
+    // 1. 醒目 Proton Drive 标注（最高优先级置顶展示）
+    if (protonCount > 0) {
+      badgeRow.append(makeBadge(
+        protonCount > 1 ? `🌩️ Proton 盘 ×${protonCount}` : '🌩️ 含 Proton 盘',
+        'rrui-badge--proton',
+        '简介中包含 drive.proton.me 外置资产模块链接'
+      ));
+    }
+
+    if (!meta) return;
+
+    // 2. 上传日期 & 简介更新日志日期双显
+    if (upLabel) {
+      badgeRow.append(makeBadge(`📅 ${upLabel}`, 'rrui-badge--date', `服务器上传时间: ${upFull}`));
+    }
+    if (logDate && logDate !== upYmd && (!upYmd || logDate > upYmd)) {
+      badgeRow.append(makeBadge(`📝 更: ${logDate}`, 'rrui-badge--updated', `从作者简介识别到的更新日期: ${logDate}（上传于 ${upYmd || '未知'}）`));
+    }
+
+    // 3. 下载量与基础属性布尔标记
+    if (meta.download) badgeRow.append(makeBadge(`🔥 ${meta.download}`, 'rrui-badge--hot', '累计下载热度'));
+    if (meta.type === 'charx') badgeRow.append(makeBadge('📦 CharX', 'rrui-badge--charx', 'CharX 多资产角色卡格式'));
+    else if (meta.type === 'preset') badgeRow.append(makeBadge('⚙️ Preset', '', '预设文件'));
+    else if (meta.type === 'module') badgeRow.append(makeBadge('🧩 Module', '', '模块 / 世界书'));
+
+    if (meta.haslore) badgeRow.append(makeBadge('📖 世界书', 'rrui-badge--lore', '内置 Lorebook 世界书'));
+    if (meta.hasAsset) badgeRow.append(makeBadge('🖼️ 资产', 'rrui-badge--asset', '内置插画/背景资产标记'));
+    if (meta.hasEmotion) badgeRow.append(makeBadge('😊 表情', 'rrui-badge--asset', '内置表情差分标记'));
+    if (meta.license) badgeRow.append(makeBadge(shortLicense(meta.license), '', `授权协议: ${meta.license}`));
+  }
+
+  function enhanceCardsAndTags() {
+    const isDetail = Boolean(currentDetailPath());
+
+    // 为所有 Tag 胶囊包裹 + (追加) / ! (排除) 触控按钮
+    document.querySelectorAll('a[href*="/?q=tag%3A"], a[href*="/?q=tag:"]').forEach((tagLink) => {
+      if (tagLink.dataset.rruiTagWrapped === '1') return;
+      const tagName = (tagLink.textContent || '').trim();
+      if (!tagName) return;
+      tagLink.dataset.rruiTagWrapped = '1';
+
+      const wrap = document.createElement('span');
+      wrap.className = 'rrui-tag-pill-wrap';
+      tagLink.parentNode.insertBefore(wrap, tagLink);
+      wrap.append(tagLink);
+
+      tagLink.addEventListener('click', (e) => {
+        if (e.shiftKey) {
+          e.preventDefault();
+          e.stopPropagation();
+          modifySearchToken(`tag:${tagName}`, 'append');
+        } else if (e.altKey) {
+          e.preventDefault();
+          e.stopPropagation();
+          modifySearchToken(`tag:${tagName}`, 'exclude');
+        }
+      }, true);
+
+      const addBtn = document.createElement('button');
+      addBtn.type = 'button';
+      addBtn.className = 'rrui-tag-mini-btn';
+      addBtn.textContent = '+';
+      addBtn.title = `追加 tag:${tagName} 到当前搜索`;
+      addBtn.setAttribute('aria-label', addBtn.title);
+      addBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        modifySearchToken(`tag:${tagName}`, 'append');
+      });
+
+      const excBtn = document.createElement('button');
+      excBtn.type = 'button';
+      excBtn.className = 'rrui-tag-mini-btn';
+      excBtn.textContent = '!';
+      excBtn.title = `排除 !tag:${tagName}`;
+      excBtn.setAttribute('aria-label', excBtn.title);
+      excBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        modifySearchToken(`tag:${tagName}`, 'exclude');
+      });
+
+      wrap.append(addBtn, excBtn);
+    });
+
+    if (isDetail) {
+      enhanceDetailPage();
+      return;
+    }
+
+    const cards = Array.from(document.querySelectorAll('a[href^="/character/"].border.flex'));
+    let blockedCount = 0;
+
+    cards.forEach((card, index) => {
+      const href = card.getAttribute('href') || '';
+      const idMatch = href.match(/\/character\/([^/?#]+)/);
+      const cardId = idMatch ? idMatch[1] : '';
+      const meta = cardId ? cardMetaMap.get(cardId) : null;
+
+      const heading = card.querySelector('h2, h3');
+      const domTitle = heading ? (heading.textContent || '').trim() : '';
+      const authorSpan = Array.from(card.querySelectorAll('span')).find((s) => /^By\s+/i.test((s.textContent || '').trim()));
+      const domAuthor = authorSpan
+        ? (authorSpan.textContent || '').replace(/^By\s+/i, '').replace(/屏蔽$/, '').trim()
+        : '';
+      const domTags = Array.from(card.querySelectorAll('a[href*="tag%3A"], a[href*="tag:"]')).map((a) => (a.textContent || '').trim());
+
+      // 1. 黑名单规则检查
+      const blockReason = checkCardBlocked(meta, domTitle, domAuthor, domTags);
+      card.classList.toggle('rrui-blocked-card', Boolean(blockReason));
+      if (blockReason) blockedCount += 1;
+
+      // 2. 图片全速并发预载（不设 loading="lazy"，不设 content-visibility: auto，仅加 decoding="async" 防解码掉帧）
+      const imgBox = card.querySelector('div.relative');
+      const img = imgBox ? imgBox.querySelector('img') : card.querySelector('img');
+      if (img && img.dataset.rruiImgOpt !== '1') {
+        img.dataset.rruiImgOpt = '1';
+        img.decoding = 'async';
+        if (index < 3) img.setAttribute('fetchpriority', 'high');
+      }
+
+      if (imgBox && !imgBox.querySelector('.rrui-card-tools')) {
+        const tools = document.createElement('div');
+        tools.className = 'rrui-card-tools';
+
+        if (img && img.src) {
+          const zoomBtn = document.createElement('button');
+          zoomBtn.type = 'button';
+          zoomBtn.className = 'rrui-card-tool-btn';
+          zoomBtn.textContent = '🔍';
+          zoomBtn.title = '查看高清完整封面原图';
+          zoomBtn.setAttribute('aria-label', zoomBtn.title);
+          zoomBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            openLightbox(img.currentSrc || img.src, domTitle || 'Cover');
+          });
+          tools.append(zoomBtn);
+        }
+
+        if (cardId && (!meta || meta.license !== 'private')) {
+          const dlBtn = document.createElement('button');
+          dlBtn.type = 'button';
+          dlBtn.className = 'rrui-card-tool-btn';
+          dlBtn.textContent = '⬇';
+          dlBtn.title = '免进详情页直接下载';
+          dlBtn.setAttribute('aria-label', dlBtn.title);
+          dlBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            quickDownloadCard(cardId, domTitle || (meta && meta.name) || cardId, meta);
+          });
+          tools.append(dlBtn);
+        }
+
+        imgBox.append(tools);
+      }
+
+      // 3. 作者行右侧添加一键屏蔽按钮
+      if (authorSpan && domAuthor && !authorSpan.dataset.rruiAuthorBtn) {
+        authorSpan.dataset.rruiAuthorBtn = '1';
+        const muteBtn = document.createElement('button');
+        muteBtn.type = 'button';
+        muteBtn.className = 'rrui-mute-author-btn';
+        muteBtn.textContent = '屏蔽';
+        muteBtn.title = `屏蔽作者 ${domAuthor}`;
+        muteBtn.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          if (confirm(`确定在列表中屏蔽作者 "${domAuthor}" 的作品吗？（可在顶栏 🚫 屏蔽 中随时恢复）`)) {
+            addBlockItem('authors', domAuthor);
+          }
+        });
+        authorSpan.append(muteBtn);
+      }
+
+      const contentCol = heading && heading.parentElement;
+      const descP = contentCol && contentCol.querySelector('p');
+      const fullDescText = (meta && meta.desc) || (descP && descP.textContent) || '';
+      const fallbackProtonUrls = meta ? (meta.protonUrls || []) : extractProtonUrls(fullDescText);
+
+      // 4. 透出隐藏元数据徽章（Proton 盘 + 上传日 + 简介更新日 + 下载量 + 世界书/资产/表情/协议）
+      if (contentCol && (meta || fallbackProtonUrls.length)) {
+        let badgeRow = contentCol.querySelector('.rrui-badge-row');
+        if (!badgeRow) {
+          badgeRow = document.createElement('div');
+          badgeRow.className = 'rrui-badge-row';
+          if (authorSpan) authorSpan.insertAdjacentElement('afterend', badgeRow);
+          else heading.insertAdjacentElement('afterend', badgeRow);
+        }
+        buildMetaBadges(badgeRow, meta, fallbackProtonUrls.length);
+      }
+
+      // 5. 列表卡片简介超过两行时提供“展开全文 ▾”按钮
+      if (contentCol && descP && !contentCol.querySelector('.rrui-expand-desc-btn')) {
+        const lineCount = fullDescText.split('\n').filter(Boolean).length;
+        if (fullDescText.length > 95 || lineCount > 2) {
+          const expBtn = document.createElement('button');
+          expBtn.type = 'button';
+          expBtn.className = 'rrui-expand-desc-btn';
+          expBtn.textContent = '展开简介 ▾';
+          expBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const expanded = descP.classList.toggle('rrui-desc-expanded');
+            expBtn.textContent = expanded ? '收起简介 ▴' : '展开简介 ▾';
+          });
+          descP.insertAdjacentElement('afterend', expBtn);
+        }
+      }
+
+      // 6. 提取 Proton Drive（紫色高亮置顶）及其他外置网盘直达胶囊
+      if (contentCol && descP) {
+        const urls = (meta && meta.extUrls) || extractUrlsFromText(fullDescText);
+        let linkRow = contentCol.querySelector('.rrui-ext-links');
+        if (urls.length && !linkRow) {
+          linkRow = document.createElement('div');
+          linkRow.className = 'rrui-ext-links';
+          const sortedUrls = [...urls].sort((a, b) => Number(b.includes('drive.proton.me')) - Number(a.includes('drive.proton.me')));
+          sortedUrls.forEach((u) => {
+            const info = friendlyHostInfo(u);
+            const a = document.createElement('a');
+            a.className = `rrui-ext-link${info.isProton ? ' rrui-ext-link--proton' : ''}`;
+            a.href = u;
+            a.target = '_blank';
+            a.rel = 'noopener noreferrer';
+            a.textContent = info.label;
+            a.title = u;
+            a.addEventListener('click', (e) => e.stopPropagation());
+            linkRow.append(a);
+          });
+          const anchorEl = contentCol.querySelector('.rrui-expand-desc-btn') || descP;
+          anchorEl.insertAdjacentElement('afterend', linkRow);
+        }
+      }
+    });
+
+    renderBlockedBanner(blockedCount);
+    enhanceCreatorPage();
+  }
+
+  function makeBadge(text, extraClass, titleText) {
+    const span = document.createElement('span');
+    span.className = `rrui-badge${extraClass ? ` ${extraClass}` : ''}`;
+    span.textContent = text;
+    if (titleText) span.title = titleText;
+    return span;
+  }
+
+  function renderBlockedBanner(blockedCount) {
+    const gridWrap = document.querySelector('div.flex.w-full.mt-2:has(> div.grid)');
+    if (!gridWrap || !isListPage()) {
+      if (blockedBanner) blockedBanner.remove();
+      blockedBanner = null;
+      return;
+    }
+
+    if (!blockedBanner || !blockedBanner.isConnected) {
+      blockedBanner = document.createElement('div');
+      blockedBanner.className = 'rrui-blocked-banner';
+      gridWrap.insertAdjacentElement('beforebegin', blockedBanner);
+    }
+
+    document.documentElement.classList.toggle('rrui-show-blocked', blockShowFolded);
+    blockedBanner.hidden = blockedCount === 0;
+    if (blockedCount === 0) return;
+
+    blockedBanner.innerHTML = '';
+    const msg = document.createElement('span');
+    msg.textContent = `已按本地屏蔽规则隐藏本页 ${blockedCount} 张卡片`;
+
+    const actions = document.createElement('div');
+    actions.style.display = 'flex';
+    actions.style.gap = '6px';
+
+    const toggleBtn = document.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.textContent = blockShowFolded ? '重新隐藏' : '临时透视';
+    toggleBtn.addEventListener('click', () => {
+      blockShowFolded = !blockShowFolded;
+      renderBlockedBanner(blockedCount);
+    });
+
+    const manageBtn = document.createElement('button');
+    manageBtn.type = 'button';
+    manageBtn.textContent = '管理规则';
+    manageBtn.addEventListener('click', openBlockDialog);
+
+    actions.append(toggleBtn, manageBtn);
+    blockedBanner.append(msg, actions);
+  }
+
+  async function quickDownloadCard(cardId, rawTitle, meta) {
+    const safeName = String(rawTitle || cardId).replace(/[\\/:*?"<>|]+/g, '_').slice(0, 120);
+    const mode = (!currentDetailPath() && new URL(location.href).searchParams.get('mode')) || '';
+    const type = String((meta && meta.type) || mode || 'character').toLowerCase();
+
+    let nonComm = false;
+    try {
+      const v = typeof GM_getValue === 'function' ? GM_getValue(NON_COMMERCIAL_KEY, null) : localStorage.getItem(NON_COMMERCIAL_KEY);
+      nonComm = v === true || v === 'true';
+    } catch (_) {
+      nonComm = false;
+    }
+
+    const candidates = [];
+    const pushFmt = (fmt, ext) => {
+      const u = new URL(`/api/v1/download/${fmt}/${cardId}`, location.origin);
+      u.searchParams.set('cors', 'true');
+      if (nonComm) u.searchParams.set('non_commercial', 'true');
+      candidates.push({ ext, fmt, url: u.href });
+    };
+
+    if (type === 'preset') {
+      pushFmt('preset-risu-v1', 'risupreset');
+      pushFmt('preset-st-chat', 'json');
+    } else if (type === 'module') {
+      pushFmt('module-v1', 'json');
+      pushFmt('lorebook-v3', 'json');
+    } else if (type === 'charx') {
+      pushFmt('charx-v3', 'charx');
+      pushFmt('png-v3', 'png');
+      pushFmt('json-v3', 'json');
+    } else {
+      pushFmt('png-v3', 'png');
+      pushFmt('charx-v3', 'charx');
+      pushFmt('json-v3', 'json');
+    }
+
+    showToast(`正在下载 ${safeName}...`);
+    for (const c of candidates) {
+      try {
+        const resp = await fetch(c.url);
+        if (!resp.ok) continue;
+        const blob = await resp.blob();
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `${safeName}.${c.ext}`;
+        document.body.append(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+        window.dispatchEvent(new CustomEvent('rrw:mark-downloaded', { detail: { path: `/character/${cardId}` } }));
+        showToast(`已开始保存 ${safeName}.${c.ext}`);
+        return;
+      } catch (_) {
+        // Try next candidate
+      }
+    }
+    showToast('直接下载失败，请点进详情页查看协议或格式限制');
+  }
+
+  /* ==========================================================================
+     7. 详情页增强：上传日/更新日志日 + Proton Drive 胶囊 + 高清封面灯箱 + 预览块复制
+     ========================================================================== */
+
+  function currentDetailPath() {
+    const p = location.pathname.replace(/\/$/, '');
+    return /^\/(character|preset|module)\//.test(p) ? p : '';
+  }
+
+  function enhanceDetailPage() {
+    const detailPath = currentDetailPath();
+    if (!detailPath) return;
+
+    const idMatch = detailPath.match(/\/(?:character|preset|module)\/([^/?#]+)/);
+    const cardId = idMatch ? idMatch[1] : '';
+    const meta = cardId ? cardMetaMap.get(cardId) : null;
+
+    const topCard = document.querySelector('div.container div.border.rounded-t-md');
+    if (topCard) {
+      // 1. 封面点击打开无裁切原图灯箱
+      const heroImg = topCard.querySelector('img:not(.cc)');
+      if (heroImg && heroImg.dataset.rruiImgOpt !== '1') {
+        heroImg.dataset.rruiImgOpt = '1';
+        heroImg.setAttribute('fetchpriority', 'high');
+        heroImg.decoding = 'async';
+        heroImg.style.cursor = 'zoom-in';
+        heroImg.title = '点击查看完整未裁切封面原图';
+        heroImg.addEventListener('click', () => {
+          openLightbox(heroImg.currentSrc || heroImg.src, heroImg.alt || document.title);
+        });
+      }
+
+      // 2. 作者行旁加屏蔽按钮
+      const creatorLink = topCard.querySelector('a[href^="/creator/"]');
+      const authorRow = (creatorLink && creatorLink.parentElement) || topCard.querySelector('h1');
+      if (creatorLink && !creatorLink.dataset.rruiCreatorEnhanced) {
+        creatorLink.dataset.rruiCreatorEnhanced = '1';
+        const authorName = (creatorLink.textContent || '').replace(/^By\s+/i, '').trim();
+        if (authorName) {
+          const muteBtn = document.createElement('button');
+          muteBtn.type = 'button';
+          muteBtn.className = 'rrui-mute-author-btn';
+          muteBtn.textContent = '屏蔽此作者';
+          muteBtn.addEventListener('click', () => {
+            if (confirm(`确定在列表中屏蔽作者 "${authorName}" 吗？`)) {
+              addBlockItem('authors', authorName);
+            }
+          });
+          creatorLink.insertAdjacentElement('afterend', muteBtn);
+        }
+      }
+
+      // 3. 详情页同样渲染：Proton 盘醒目标注 + 精确上传时间 + 简介更新日期 + 属性徽章
+      const prose = topCard.querySelector('.prose');
+      const domProtonUrls = extractProtonUrls((prose && prose.textContent) || '');
+      if (authorRow && (meta || domProtonUrls.length)) {
+        let badgeRow = topCard.querySelector('.rrui-badge-row');
+        if (!badgeRow) {
+          badgeRow = document.createElement('div');
+          badgeRow.className = 'rrui-badge-row';
+          authorRow.insertAdjacentElement('afterend', badgeRow);
+        }
+        buildMetaBadges(badgeRow, meta, domProtonUrls.length);
+      }
+
+      // 4. 详情页简介上方置顶渲染 Proton Drive / 外置网盘一键直达胶囊，并将正文纯文本链接转为可点链接
+      if (prose) {
+        if (!prose.dataset.rruiLinkified) {
+          prose.dataset.rruiLinkified = '1';
+          linkifyPlainUrlsInNode(prose);
+        }
+        const extUrls = (meta && meta.extUrls) || extractUrlsFromText(prose.textContent || '');
+        if (extUrls.length && !topCard.querySelector('.rrui-ext-links')) {
+          const linkRow = document.createElement('div');
+          linkRow.className = 'rrui-ext-links';
+          const sortedUrls = [...extUrls].sort((a, b) => Number(b.includes('drive.proton.me')) - Number(a.includes('drive.proton.me')));
+          sortedUrls.forEach((u) => {
+            const info = friendlyHostInfo(u);
+            const a = document.createElement('a');
+            a.className = `rrui-ext-link${info.isProton ? ' rrui-ext-link--proton' : ''}`;
+            a.href = u;
+            a.target = '_blank';
+            a.rel = 'noopener noreferrer';
+            a.textContent = info.label;
+            a.title = u;
+            linkRow.append(a);
+          });
+          prose.insertAdjacentElement('beforebegin', linkRow);
+        }
+      }
+    }
+
+    // 5. 当用户主动点击原站 `Click to preview card data` 展开代码块后，提供顺手的一键复制按钮（插件本身绝不主动发请求）
+    document.querySelectorAll('div.container code.border.whitespace-pre').forEach((codeEl) => {
+      if (codeEl.dataset.rruiCopyReady === '1') return;
+      codeEl.dataset.rruiCopyReady = '1';
+      const wrap = document.createElement('div');
+      wrap.className = 'rrui-copy-code-wrap';
+      const copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.className = 'rrui-btn';
+      copyBtn.textContent = '📋 复制上方文本';
+      copyBtn.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(codeEl.textContent || '');
+          showToast('已复制到剪贴板');
+        } catch (_) {
+          showToast('复制失败，请手动选中复制');
+        }
+      });
+      codeEl.insertAdjacentElement('afterend', wrap);
+      wrap.append(copyBtn);
+    });
+  }
+
+  function linkifyPlainUrlsInNode(root) {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+      acceptNode(node) {
+        if (!node.nodeValue || !node.nodeValue.includes('http')) return NodeFilter.FILTER_REJECT;
+        if (node.parentElement && node.parentElement.closest('a, code, pre')) return NodeFilter.FILTER_REJECT;
+        return NodeFilter.FILTER_ACCEPT;
+      },
+    });
+    const textNodes = [];
+    while (walker.nextNode()) textNodes.push(walker.currentNode);
+
+    const urlRe = /(https?:\/\/[^\s<>"')\]}]+)/g;
+    textNodes.forEach((tNode) => {
+      const text = tNode.nodeValue || '';
+      const parts = text.split(urlRe);
+      if (parts.length <= 1) return;
+      const frag = document.createDocumentFragment();
+      parts.forEach((part) => {
+        if (/^https?:\/\//.test(part)) {
+          const cleanUrl = part.replace(/[.,;!?]+$/, '');
+          const trailing = part.slice(cleanUrl.length);
+          const a = document.createElement('a');
+          a.href = cleanUrl;
+          a.target = '_blank';
+          a.rel = 'noopener noreferrer';
+          a.textContent = cleanUrl;
+          a.style.color = cleanUrl.includes('drive.proton.me') ? '#8b5cf6' : 'var(--rrui-primary)';
+          a.style.fontWeight = cleanUrl.includes('drive.proton.me') ? '700' : '500';
+          a.style.textDecoration = 'underline';
+          frag.append(a);
+          if (trailing) frag.append(document.createTextNode(trailing));
+        } else if (part) {
+          frag.append(document.createTextNode(part));
+        }
+      });
+      tNode.replaceWith(frag);
+    });
+  }
+
+  /* ==========================================================================
+     8. 原生 <dialog> 封面大图灯箱 & 黑名单规则管理面板
+     ========================================================================== */
+
+  function attachDialogLightDismissFallback(dlg) {
+    if ('closedBy' in HTMLDialogElement.prototype) return;
+    let pressedOutside = false;
+    const isOutside = (e) => {
+      const r = dlg.getBoundingClientRect();
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    };
+    dlg.addEventListener('pointerdown', (e) => {
+      pressedOutside = e.target === dlg && isOutside(e);
+    });
+    dlg.addEventListener('pointerup', (e) => {
+      if (pressedOutside && e.target === dlg && isOutside(e)) dlg.close();
+      pressedOutside = false;
+    });
+  }
+
+  function openLightbox(src, titleText) {
+    if (!src) return;
+    if (!lightboxDialog || !lightboxDialog.isConnected) {
+      lightboxDialog = document.createElement('dialog');
+      lightboxDialog.className = 'rrui-modal rrui-modal--lightbox';
+      lightboxDialog.setAttribute('closedby', 'any');
+      lightboxDialog.setAttribute('aria-label', '封面原图预览');
+      attachDialogLightDismissFallback(lightboxDialog);
+      document.body.append(lightboxDialog);
+    }
+
+    lightboxDialog.innerHTML = '';
+    const bar = document.createElement('div');
+    bar.className = 'rrui-modal-bar';
+
+    const title = document.createElement('h1');
+    title.className = 'rrui-modal-title';
+    title.textContent = titleText || '封面原图';
+
+    const btnGroup = document.createElement('div');
+    btnGroup.style.display = 'flex';
+    btnGroup.style.gap = '6px';
+
+    const openRaw = document.createElement('a');
+    openRaw.className = 'rrui-btn';
+    openRaw.href = src;
+    openRaw.target = '_blank';
+    openRaw.rel = 'noopener noreferrer';
+    openRaw.textContent = '新标签打开原图';
+
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'rrui-btn';
+    closeBtn.textContent = '关闭';
+    closeBtn.addEventListener('click', () => lightboxDialog.close());
+
+    btnGroup.append(openRaw, closeBtn);
+    bar.append(title, btnGroup);
+
+    const img = document.createElement('img');
+    img.className = 'rrui-lightbox-img';
+    img.src = src;
+    img.alt = titleText || '';
+
+    lightboxDialog.append(bar, img);
+    if (!lightboxDialog.open) lightboxDialog.showModal();
+  }
+
+  function openBlockDialog() {
+    blocklist = readBlocklist();
+    if (!blockDialog || !blockDialog.isConnected) {
+      blockDialog = document.createElement('dialog');
+      blockDialog.className = 'rrui-modal';
+      blockDialog.setAttribute('closedby', 'any');
+      blockDialog.setAttribute('aria-labelledby', 'rrui-block-modal-title');
+      attachDialogLightDismissFallback(blockDialog);
+      document.body.append(blockDialog);
+    }
+    renderBlockDialogBody();
+    if (!blockDialog.open) blockDialog.showModal();
+  }
+
+  function renderBlockDialogBody() {
+    if (!blockDialog) return;
+    blockDialog.innerHTML = '';
+
+    const bar = document.createElement('div');
+    bar.className = 'rrui-modal-bar';
+    const title = document.createElement('h1');
+    title.id = 'rrui-block-modal-title';
+    title.className = 'rrui-modal-title';
+    title.textContent = '🚫 本地黑名单屏蔽器（多标签页实时同步）';
+
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'rrui-btn';
+    closeBtn.textContent = '关闭';
+    closeBtn.addEventListener('click', () => blockDialog.close());
+    bar.append(title, closeBtn);
+    blockDialog.append(bar);
+
+    const sections = [
+      { cat: 'authors', label: '屏蔽作者 (精确匹配 author)', placeholder: '输入作者名...' },
+      { cat: 'tags', label: '屏蔽 Tag (命中任一即隐藏)', placeholder: '输入 Tag，如 NTR 或 male...' },
+      { cat: 'keywords', label: '屏蔽标题/简介关键词 (不分大小写)', placeholder: '输入要屏蔽的词...' },
+    ];
+
+    sections.forEach((sec) => {
+      const wrap = document.createElement('div');
+      wrap.className = 'rrui-block-section';
+
+      const lbl = document.createElement('div');
+      lbl.style.font = '600 13px/1.3 system-ui, sans-serif';
+      lbl.textContent = `${sec.label} (${(blocklist[sec.cat] || []).length})`;
+
+      const formRow = document.createElement('form');
+      formRow.style.display = 'flex';
+      formRow.style.gap = '6px';
+      const inp = document.createElement('input');
+      inp.type = 'text';
+      inp.className = 'rrui-dark-input';
+      inp.placeholder = sec.placeholder;
+      const addB = document.createElement('button');
+      addB.type = 'submit';
+      addB.className = 'rrui-btn rrui-btn--primary';
+      addB.textContent = '添加';
+      formRow.addEventListener('submit', (e) => {
+        e.preventDefault();
+        if (!inp.value.trim()) return;
+        addBlockItem(sec.cat, inp.value.trim());
+        inp.value = '';
+      });
+      formRow.append(inp, addB);
+
+      const chips = document.createElement('div');
+      chips.className = 'rrui-block-chips';
+      (blocklist[sec.cat] || []).forEach((val) => {
+        const chip = document.createElement('span');
+        chip.className = 'rrui-block-chip';
+        chip.textContent = val;
+        const rm = document.createElement('button');
+        rm.type = 'button';
+        rm.textContent = '×';
+        rm.title = `移除 ${val}`;
+        rm.addEventListener('click', () => removeBlockItem(sec.cat, val));
+        chip.append(rm);
+        chips.append(chip);
+      });
+
+      wrap.append(lbl, formRow, chips);
+      blockDialog.append(wrap);
+    });
+  }
+
+  /* ==========================================================================
+     9. 无障碍地标、搜索框同步、下拉菜单关闭、键盘翻页与增强分页栏
+     ========================================================================== */
+
+  function ensureSkipLink() {
+    if (skipLink && skipLink.isConnected) return;
+    skipLink = document.createElement('a');
+    skipLink.href = '#rrui-main-content';
+    skipLink.className = 'rrui-skip-link';
+    skipLink.textContent = '跳至主要内容';
+    document.body.prepend(skipLink);
+  }
+
+  function enhanceLandmarksAndA11y() {
+    const topBar = document.querySelector('div.bg-blue-700');
+    if (topBar && !topBar.hasAttribute('role')) topBar.setAttribute('role', 'banner');
+    const nav = topBar && topBar.querySelector('nav');
+    if (nav && !nav.hasAttribute('aria-label')) nav.setAttribute('aria-label', '主导航');
+
+    const mainWrap = document.querySelector('div.w-full.relative.flex-1');
+    if (mainWrap) {
+      if (!mainWrap.id) mainWrap.id = 'rrui-main-content';
+      if (!mainWrap.hasAttribute('role')) mainWrap.setAttribute('role', 'main');
+    }
+
+    document.querySelectorAll('svg.lucide-icon').forEach((svg) => {
+      if (!svg.hasAttribute('aria-hidden') && !svg.hasAttribute('aria-label')) {
+        svg.setAttribute('aria-hidden', 'true');
+      }
+      const parentBtn = svg.closest('button');
+      if (parentBtn && !(parentBtn.textContent || '').trim() && !parentBtn.hasAttribute('aria-label')) {
+        if (svg.classList.contains('lucide-search')) parentBtn.setAttribute('aria-label', '搜索');
+        else if (svg.classList.contains('lucide-arrow-left')) parentBtn.setAttribute('aria-label', '上一页');
+        else if (svg.classList.contains('lucide-arrow-right')) parentBtn.setAttribute('aria-label', '下一页');
+      }
+    });
+
+    document.querySelectorAll('[role="menu"][aria-labelledby="options-menu"]').forEach((menu) => {
+      menu.removeAttribute('aria-labelledby');
+      if (!menu.hasAttribute('aria-label')) {
+        menu.setAttribute('aria-label', menu.closest('.group') ? '搜索标签建议' : '下载与操作选项');
+      }
+    });
+  }
+
+  function enhanceSearchBars() {
+    const currentUrl = location.href;
+    const urlChanged = currentUrl !== lastSyncedUrl;
+    const queryFromUrl = new URL(currentUrl).searchParams.get('q') || '';
+
+    document.querySelectorAll('input[placeholder="Search"]').forEach((searchInput) => {
+      if (!(searchInput instanceof HTMLInputElement)) return;
+      if (!searchInput.hasAttribute('aria-label')) {
+        searchInput.setAttribute('aria-label', '搜索角色卡、预设或标签');
+      }
+
+      if (urlChanged && document.activeElement !== searchInput && searchInput.value !== queryFromUrl) {
+        searchInput.value = queryFromUrl;
+        searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+
+      const wrapper = searchInput.parentElement;
+      if (!wrapper) return;
+
+      const dropdown = wrapper.querySelector('[role="menu"]');
+      if (dropdown && !dropdown.dataset.rruiMenuHooked) {
+        dropdown.dataset.rruiMenuHooked = '1';
+        dropdown.addEventListener('click', (e) => {
+          const item = e.target instanceof Element ? e.target.closest('button[role="menuitem"]') : null;
+          if (!item) return;
+          const tagVal = (item.textContent || '').trim();
+          const existing = (new URL(location.href).searchParams.get('q') || '').trim();
+          if (tagVal && (existing || e.shiftKey)) {
+            e.preventDefault();
+            e.stopPropagation();
+            modifySearchToken(`tag:${tagVal}`, 'append');
+          }
+        }, true);
+      }
+
+      if (wrapper.dataset.rruiSearchEnhanced === '1') {
+        updateClearButtonVisibility(searchInput);
+        return;
+      }
+      wrapper.dataset.rruiSearchEnhanced = '1';
+
+      const clearBtn = document.createElement('button');
+      clearBtn.type = 'button';
+      clearBtn.className = 'rrui-search-clear';
+      clearBtn.textContent = '×';
+      clearBtn.title = '清空搜索';
+      clearBtn.setAttribute('aria-label', '清空搜索条件');
+      clearBtn.hidden = !searchInput.value;
+
+      clearBtn.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        searchInput.value = '';
+        searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+        clearBtn.hidden = true;
+        const url = new URL(location.href);
+        if (url.searchParams.has('q')) {
+          url.searchParams.delete('q');
+          url.searchParams.set('page', '1');
+          normalizeListQuery(url);
+          location.href = url.href;
+        } else {
+          searchInput.focus();
+        }
+      });
+
+      searchInput.addEventListener('input', () => {
+        clearBtn.hidden = !searchInput.value;
+      });
+
+      wrapper.append(clearBtn);
+    });
+
+    lastSyncedUrl = currentUrl;
+  }
+
+  function updateClearButtonVisibility(searchInput) {
+    const clearBtn = searchInput.parentElement && searchInput.parentElement.querySelector('.rrui-search-clear');
+    if (clearBtn) clearBtn.hidden = !searchInput.value;
+  }
+
+  function findOpenOptionsButton() {
+    const menus = Array.from(document.querySelectorAll('button.relative > div[role="menu"]'));
+    return menus[0] ? menus[0].parentElement : null;
+  }
+
+  function handleGlobalClick(event) {
+    const openOptionsBtn = findOpenOptionsButton();
+    if (openOptionsBtn && event.target instanceof Node && !openOptionsBtn.contains(event.target)) {
+      openOptionsBtn.click();
+    }
+    normalizeLinkNavigation(event);
+  }
+
+  function isEditableTarget(el) {
+    if (!(el instanceof Element)) return false;
+    return Boolean(el.closest('input, textarea, select, [contenteditable="true"]'));
+  }
+
+  function handleGlobalKeydown(event) {
+    if (event.key === 'Escape') {
+      const openOptionsBtn = findOpenOptionsButton();
+      if (openOptionsBtn) {
+        event.stopPropagation();
+        openOptionsBtn.click();
+        openOptionsBtn.focus();
+      }
+      return;
+    }
+
+    if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (document.querySelector('dialog[open]')) return;
+    if (isEditableTarget(event.target)) return;
+
+    if (event.key === '/') {
+      const visibleSearch = Array.from(document.querySelectorAll('input[placeholder="Search"]'))
+        .find((el) => el.offsetParent !== null);
+      if (visibleSearch) {
+        event.preventDefault();
+        visibleSearch.focus();
+        visibleSearch.select();
+      }
+      return;
+    }
+
+    if (!isListPage()) return;
+    if (event.key === 'ArrowLeft') {
+      const p = currentPage();
+      if (p > 1) {
+        event.preventDefault();
+        goToPage(p - 1);
+      }
+    } else if (event.key === 'ArrowRight') {
+      event.preventDefault();
+      goToPage(currentPage() + 1);
+    }
+  }
+
+  function renderPager() {
     const nativePager = findNativePager();
     if (!nativePager || !isListPage()) {
-      if (pager) pager.remove();
-      pager = null;
+      if (pagerNav) pagerNav.remove();
+      pagerNav = null;
+      pagerForm = null;
       document.querySelectorAll('.rrui-native-hidden').forEach((node) => node.classList.remove('rrui-native-hidden'));
       return;
     }
 
     nativePager.classList.add('rrui-native-hidden');
-    if (!pager) {
-      pager = document.createElement('form');
-      pager.className = 'rrui-pager';
-      pager.addEventListener('submit', (event) => {
+    if (!pagerNav) {
+      pagerNav = document.createElement('nav');
+      pagerNav.className = 'rrui-pager-nav';
+      pagerNav.setAttribute('aria-label', '分页导航');
+
+      pagerForm = document.createElement('form');
+      pagerForm.className = 'rrui-pager-form';
+      pagerForm.addEventListener('submit', (event) => {
         event.preventDefault();
-        const inputNode = pager.querySelector('input');
+        const inputNode = pagerForm.querySelector('input.rrui-page-input');
         goToPage(Number(inputNode && inputNode.value));
       });
-      nativePager.insertAdjacentElement('afterend', pager);
-    } else if (pager.previousElementSibling !== nativePager) {
-      nativePager.insertAdjacentElement('afterend', pager);
+      pagerNav.append(pagerForm);
+      nativePager.insertAdjacentElement('afterend', pagerNav);
+    } else if (pagerNav.previousElementSibling !== nativePager) {
+      nativePager.insertAdjacentElement('afterend', pagerNav);
     }
 
     const page = currentPage();
-    if (pager.dataset.rruiPage === String(page)) return;
-    pager.dataset.rruiPage = String(page);
-    pager.innerHTML = '';
-    pager.append(
-      button('首页', () => goToPage(1), page <= 1),
-      button('-10', () => goToPage(page - 10), page <= 1),
-      button('上一页', () => goToPage(page - 1), page <= 1),
+    const stateKey = `${page}:${location.search}`;
+    if (pagerNav.dataset.rruiState === stateKey) return;
+    pagerNav.dataset.rruiState = stateKey;
+
+    pagerForm.innerHTML = '';
+    pagerForm.append(
+      pagerButton('首页', () => goToPage(1), page <= 1, '第 1 页'),
+      pagerButton('-10', () => goToPage(page - 10), page <= 1, '向前 10 页'),
+      pagerButton('上一页', () => goToPage(page - 1), page <= 1, '上一页'),
       ...pageButtons(page),
-      button('下一页', () => goToPage(page + 1)),
-      button('+10', () => goToPage(page + 10)),
+      pagerButton('下一页', () => goToPage(page + 1), false, '下一页'),
+      pagerButton('+10', () => goToPage(page + 10), false, '向后 10 页'),
       jumpRow(page)
     );
   }
@@ -227,29 +2979,29 @@
     const start = Math.max(1, page - 2);
     const end = page + 2;
 
-    if (start > 1) {
-      nodes.push(label('...'));
-    }
+    if (start > 1) nodes.push(labelNode('…', true));
 
     for (let n = start; n <= end; n += 1) {
-      const node = button(String(n), () => goToPage(n), n === page);
-      if (n === page) node.classList.add('rrui-page-current');
+      const isCurrent = n === page;
+      const node = pagerButton(String(n), () => {
+        if (!isCurrent) goToPage(n);
+      }, false, `第 ${n} 页`);
+      if (isCurrent) node.setAttribute('aria-current', 'page');
       nodes.push(node);
     }
 
-    nodes.push(label('...'));
+    nodes.push(labelNode('…', true));
     return nodes;
   }
 
   function jumpRow(page) {
     const node = document.createElement('div');
     node.className = 'rrui-jump-row';
-    node.append(
-      label('第'),
-      input(page),
-      label('页'),
-      button('跳转', () => goToPage(Number(node.querySelector('input').value)))
-    );
+    const pageInput = createPageInput(page);
+    const submitBtn = document.createElement('button');
+    submitBtn.type = 'submit';
+    submitBtn.textContent = '跳转';
+    node.append(labelNode('第'), pageInput, labelNode('页'), submitBtn);
     return node;
   }
 
@@ -286,14 +3038,14 @@
     let url;
     try {
       url = new URL(rawUrl, location.href);
-    } catch (error) {
+    } catch (_) {
       return rawUrl;
     }
     if (url.origin !== location.origin || !isListPath(url.pathname)) return rawUrl;
 
     const current = new URL(location.href);
     const filterChanged = FILTER_PARAMS.some((key) => (current.searchParams.get(key) || '') !== (url.searchParams.get(key) || ''));
-    if (filterChanged) url.searchParams.set('page', '1');
+    if (filterChanged && isListPath(current.pathname)) url.searchParams.set('page', '1');
     if (url.searchParams.has('page') && !url.searchParams.has('sort')) url.searchParams.set('sort', '');
     normalizeListQuery(url);
     return url.href;
@@ -307,11 +3059,11 @@
 
     const original = new URLSearchParams(url.search);
     const ordered = new URLSearchParams();
-    ['sort', 'mode', 'page', 'nsfw'].forEach((key) => {
+    ['sort', 'mode', 'page', 'nsfw', 'q'].forEach((key) => {
       if (original.has(key)) ordered.set(key, original.get(key) || '');
     });
     original.forEach((value, key) => {
-      if (!['sort', 'mode', 'page', 'nsfw'].includes(key)) ordered.append(key, value);
+      if (!['sort', 'mode', 'page', 'nsfw', 'q'].includes(key)) ordered.append(key, value);
     });
     url.search = ordered.toString();
   }
@@ -326,43 +3078,49 @@
     const target = event.target && (event.target.nodeType === 1 ? event.target : event.target.parentElement);
     const link = target && target.closest ? target.closest('a[href]') : null;
     if (!link) return;
-    const nextUrl = normalizeListUrl(link.getAttribute('href'));
-    if (nextUrl === link.href || nextUrl === link.getAttribute('href')) return;
+    const rawHref = link.getAttribute('href');
+    const nextUrl = normalizeListUrl(rawHref);
+    if (nextUrl === link.href || nextUrl === rawHref) return;
     event.preventDefault();
     location.href = nextUrl;
   }
 
-  function button(text, onClick, disabled) {
+  function pagerButton(text, onClick, disabled, ariaLabel) {
     const node = document.createElement('button');
     node.type = 'button';
     node.textContent = text;
     node.disabled = Boolean(disabled);
+    if (ariaLabel) node.setAttribute('aria-label', ariaLabel);
     node.addEventListener('click', onClick);
     return node;
   }
 
-  function input(page) {
+  function createPageInput(page) {
     const node = document.createElement('input');
     node.type = 'number';
+    node.className = 'rrui-page-input';
     node.min = '1';
     node.step = '1';
     node.inputMode = 'numeric';
     node.value = String(page);
-    node.setAttribute('aria-label', '页码');
-    resizePageInput(node);
-    node.addEventListener('input', () => resizePageInput(node));
+    node.setAttribute('aria-label', '跳转页码');
+    if (typeof CSS === 'undefined' || !CSS.supports('field-sizing', 'content')) {
+      resizePageInputFallback(node);
+      node.addEventListener('input', () => resizePageInputFallback(node));
+    }
     return node;
   }
 
-  function resizePageInput(node) {
+  function resizePageInputFallback(node) {
     const digits = Math.max(1, String(node.value || '').length);
-    node.style.width = `${Math.min(120, Math.max(42, 24 + digits * 9))}px`;
+    node.style.width = `${Math.min(120, Math.max(48, 28 + digits * 9))}px`;
   }
 
-  function label(text) {
+  function labelNode(text, ariaHidden) {
     const node = document.createElement('span');
     node.className = 'rrui-page-label';
     node.textContent = text;
+    if (ariaHidden) node.setAttribute('aria-hidden', 'true');
     return node;
   }
 
@@ -371,22 +3129,25 @@
     scrollControls = document.createElement('div');
     scrollControls.className = 'rrui-scroll-controls';
     scrollControls.append(
-      scrollButton('↑', '回到顶部', () => scrollToEdge('top')),
-      scrollButton('↓', '回到底部', () => scrollToEdge('bottom'))
+      createScrollButton('↑', '回到顶部', () => scrollToEdge('top')),
+      createScrollButton('↓', '回到底部', () => scrollToEdge('bottom'))
     );
     document.body.append(scrollControls);
   }
 
-  function scrollButton(text, title, onClick) {
-    const node = button(text, onClick);
-    node.title = title;
-    node.setAttribute('aria-label', title);
+  function createScrollButton(text, titleText, onClick) {
+    const node = pagerButton(text, onClick, false, titleText);
+    node.title = titleText;
     return node;
   }
 
   function scrollToEdge(edge) {
     const height = Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0);
-    window.scrollTo({ top: edge === 'top' ? 0 : height, behavior: 'smooth' });
+    const prefersReducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    window.scrollTo({
+      behavior: prefersReducedMotion ? 'auto' : 'smooth',
+      top: edge === 'top' ? 0 : height,
+    });
   }
 
   function scheduleScrollControls() {
@@ -405,25 +3166,62 @@
     const up = scrollControls.children[0];
     const down = scrollControls.children[1];
 
-    scrollControls.hidden = maxScroll <= 8;
-    up.hidden = scrollTop <= 8;
-    down.hidden = scrollTop >= maxScroll - 8;
+    const hideAll = maxScroll <= 8;
+    const hideUp = scrollTop <= 8;
+    const hideDown = scrollTop >= maxScroll - 8;
+
+    if ((hideAll || hideUp) && document.activeElement === up) blurHiddenScrollButton();
+    else if ((hideAll || hideDown) && document.activeElement === down) blurHiddenScrollButton();
+
+    scrollControls.hidden = hideAll;
+    up.hidden = hideUp;
+    down.hidden = hideDown;
   }
 
-  function scheduleRender() {
+  function blurHiddenScrollButton() {
+    const main = document.getElementById('rrui-main-content');
+    if (main) {
+      if (!main.hasAttribute('tabindex')) main.setAttribute('tabindex', '-1');
+      main.focus({ preventScroll: true });
+    }
+  }
+
+  function runEnhancements() {
+    ensureTopNavControls();
+    enhanceLandmarksAndA11y();
+    enhanceSortBar();
+    renderActiveQueryBar();
+    enhanceSearchBars();
+    enhanceCardsAndTags();
+    renderPager();
+  }
+
+  function scheduleEnhancements() {
     if (scheduled) return;
     scheduled = true;
     requestAnimationFrame(() => {
       scheduled = false;
-      render();
+      runEnhancements();
       scheduleScrollControls();
     });
   }
 
   function observe() {
-    new MutationObserver(() => {
-      scheduleRender();
-      scheduleScrollControls();
+    new MutationObserver((mutations) => {
+      const hasRelevantChange = mutations.some((m) => {
+        const target = m.target;
+        if (!(target instanceof Element)) return true;
+        if (pagerNav && pagerNav.contains(target)) return false;
+        if (scrollControls && scrollControls.contains(target)) return false;
+        if (sortGroup && sortGroup.contains(target)) return false;
+        if (queryBar && queryBar.contains(target)) return false;
+        if (blockedBanner && blockedBanner.contains(target)) return false;
+        if (creatorToolbar && creatorToolbar.contains(target)) return false;
+        if (lightboxDialog && lightboxDialog.contains(target)) return false;
+        if (blockDialog && blockDialog.contains(target)) return false;
+        return true;
+      });
+      if (hasRelevantChange) scheduleEnhancements();
     }).observe(document.body, { childList: true, subtree: true });
   }
 
@@ -433,15 +3231,9 @@
       history[method] = function patchedHistoryMethod() {
         if (arguments.length > 2) arguments[2] = normalizeListUrl(arguments[2]);
         const result = original.apply(this, arguments);
-        scheduleRender();
+        scheduleEnhancements();
         return result;
       };
     });
-  }
-
-  function addStyle(text) {
-    const style = document.createElement('style');
-    style.textContent = text;
-    (document.head || document.documentElement).append(style);
   }
 })();
