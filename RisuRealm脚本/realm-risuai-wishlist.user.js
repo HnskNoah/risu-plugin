@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RisuRealm Wishlist
 // @namespace    https://realm.risuai.net/
-// @version      2.3.1
+// @version      2.4.0
 // @license      MIT
 // @description  给 RisuRealm 添加跨标签页原子同步心愿单（桌面+手机双端适配）：多维排序（作者/下载量/字母/日期）、一键导出“日期+标题+网址”清单、多格式智能导入导出、防封号串行限速与大体积 CharX 零爆内存流式分卷打包、Proton Drive 外链标注与追更检测。
 // @description:en RisuRealm Wishlist (Desktop & Mobile): atomic multi-tab sync, multi-sort (author/downloads/title/date), 1-click Date+Title+URL export, smart multi-format import/export, anti-ban paced queue & zero-OOM large CharX volume ZIP packer, Proton Drive badge & update checker.
@@ -297,13 +297,68 @@
       overflow: hidden;
     }
 
+    dialog.rrw-dialog {
+      container-name: rrw-dialog;
+      container-type: inline-size;
+    }
+
     .rrw-panel-header {
       align-items: center;
       display: flex;
+      flex-shrink: 0;
       flex-wrap: wrap;
       gap: 8px;
       justify-content: space-between;
-      margin-bottom: 9px;
+      margin-bottom: 8px;
+    }
+
+    .rrw-header-main {
+      align-items: center;
+      display: flex;
+      gap: 8px;
+      justify-content: space-between;
+      min-width: 0;
+      width: 100%;
+    }
+
+    .rrw-header-quick {
+      align-items: center;
+      display: flex;
+      flex-shrink: 0;
+      gap: 5px;
+    }
+
+    /* 原生 <details> 可折叠工具与筛选区（遵循 Modern Web Guidance content-first & accordion） */
+    details.rrw-controls-fold {
+      flex-shrink: 0;
+      margin-bottom: 8px;
+    }
+
+    details.rrw-controls-fold > summary.rrw-fold-summary {
+      display: none;
+    }
+
+    details.rrw-controls-fold::details-content {
+      contain: layout;
+      interpolate-size: allow-keywords;
+      overflow: clip;
+    }
+
+    details.rrw-controls-fold:not([open])::details-content {
+      block-size: 0;
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      details.rrw-controls-fold::details-content {
+        transition: block-size 0.22s ease, content-visibility 0.22s allow-discrete;
+      }
+    }
+
+    .rrw-fold-body {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      padding-top: 2px;
     }
 
     .rrw-panel-title {
@@ -348,47 +403,80 @@
       color: rgba(255, 255, 255, 0.5);
     }
 
-    /* 内联智能导入/导出中心抽屉 */
+    /* 独立全高智能导入/导出工作台（独占弹窗主体，绝不被列表压缩） */
     .rrw-io-drawer {
-      background: rgba(15, 23, 42, 0.88);
+      background: rgba(15, 23, 42, 0.92);
       border: 1px solid rgba(148, 163, 184, 0.28);
       border-radius: 12px;
+      box-sizing: border-box;
       display: flex;
+      flex: 1 1 auto;
       flex-direction: column;
-      gap: 9px;
-      margin-bottom: 10px;
-      max-height: 44dvh;
+      gap: 12px;
+      min-height: 0;
       overflow-y: auto;
-      padding: 10px 12px;
+      overscroll-behavior: contain;
+      padding: 12px 14px;
+    }
+
+    .rrw-io-topbar {
+      align-items: center;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+      display: flex;
+      flex-shrink: 0;
+      gap: 8px;
+      justify-content: space-between;
+      padding-bottom: 9px;
+    }
+
+    .rrw-io-topbar-title {
+      color: #f8fafc;
+      font: 700 14px/1.3 system-ui, sans-serif;
     }
 
     .rrw-io-section {
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      border-radius: 10px;
       display: flex;
       flex-direction: column;
-      gap: 6px;
+      flex-shrink: 0;
+      gap: 8px;
+      padding: 10px 12px;
     }
 
     .rrw-io-label {
-      color: rgba(255, 255, 255, 0.78);
-      font: 700 12px/1.3 system-ui, sans-serif;
+      color: rgba(255, 255, 255, 0.88);
+      font: 700 12.5px/1.35 system-ui, sans-serif;
     }
 
     .rrw-io-row {
       align-items: center;
       display: flex;
       flex-wrap: wrap;
-      gap: 6px;
+      gap: 7px;
+    }
+
+    .rrw-io-mode-grid {
+      display: grid;
+      gap: 7px;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      width: 100%;
     }
 
     .rrw-io-textarea {
-      background: rgba(0, 0, 0, 0.32);
-      border: 1px solid rgba(255, 255, 255, 0.2);
+      background: rgba(0, 0, 0, 0.34);
+      border: 1px solid rgba(255, 255, 255, 0.22);
       border-radius: 8px;
       box-sizing: border-box;
       color: #f8fafc;
-      font: 12.5px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      min-height: 68px;
-      padding: 7px 10px;
+      field-sizing: content;
+      font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      height: auto;
+      max-block-size: 16lh;
+      min-block-size: 5lh;
+      min-height: 112px;
+      padding: 9px 11px;
       resize: vertical;
       width: 100%;
     }
@@ -736,46 +824,65 @@
       }
 
       .rrw-panel-header {
-        align-items: stretch;
-        flex-direction: column;
-        gap: 6px;
-        margin-bottom: 6px;
+        gap: 4px;
+        margin-bottom: 5px;
       }
 
       .rrw-panel-title {
         font-size: 15px;
+        white-space: nowrap;
+      }
+
+      .rrw-header-quick button {
+        font-size: 12px;
+        min-block-size: 30px;
+        padding: 4px 9px;
+      }
+
+      details.rrw-controls-fold {
+        margin-bottom: 5px;
+      }
+
+      details.rrw-controls-fold[open] > .rrw-fold-body {
+        background: rgba(255, 255, 255, 0.04);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        border-radius: 10px;
+        max-height: 46dvh;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        padding: 8px;
       }
 
       .rrw-panel-actions {
-        flex-wrap: nowrap;
+        flex-wrap: wrap;
         gap: 5px;
         justify-content: flex-start;
-        overflow-x: auto;
-        padding-bottom: 2px;
-        scrollbar-width: none;
-        -webkit-overflow-scrolling: touch;
         width: 100%;
-      }
-
-      .rrw-panel-actions::-webkit-scrollbar {
-        display: none;
       }
 
       .rrw-panel-actions button {
         flex: 0 0 auto;
         font-size: 12px;
         min-block-size: 30px;
-        padding: 4px 10px;
+        padding: 4px 9px;
       }
 
       .rrw-search-row {
         gap: 6px;
-        margin-bottom: 6px;
+        margin-bottom: 2px;
       }
 
       .rrw-search-input {
-        min-block-size: 32px;
+        min-block-size: 34px;
         padding: 4px 10px;
+      }
+
+      .rrw-io-drawer {
+        padding: 10px;
+      }
+
+      .rrw-io-mode-grid {
+        grid-template-columns: 1fr;
       }
 
       .rrw-item {
@@ -801,10 +908,14 @@
   let tagFilterMode = 'any';
   let tagExpanded = false;
   let ioDrawerOpen = false;
+  let mobileControlsExpanded = false;
   let importMergeMode = 'merge'; // 'merge' | 'replace'
   let pasteImportDraft = '';
   let searchQuery = '';
   let statusText = '';
+  let savedListScrollTop = 0;
+  let savedIoScrollTop = 0;
+  let savedActionsScrollLeft = 0;
   let editingNotePath = '';
   let checkingUpdates = false;
   let isDownloading = false;
@@ -815,6 +926,10 @@
   let toolbar;
   let dialog;
   let dialogContent;
+  let dialogStatusNode;
+  let controlsFoldNode;
+  let controlsActionsNode;
+  let controlsFilterSlot;
   let searchInputNode;
   let detailButton;
   let observerScheduled = false;
@@ -2361,12 +2476,27 @@
 
     const header = document.createElement('div');
     header.className = 'rrw-panel-header';
+    const headerMain = document.createElement('div');
+    headerMain.className = 'rrw-header-main';
     const title = document.createElement('h1');
     title.id = 'rrw-dialog-title';
     title.className = 'rrw-panel-title';
-    const actions = document.createElement('div');
-    actions.className = 'rrw-panel-actions';
-    header.append(title, actions);
+    const headerQuick = document.createElement('div');
+    headerQuick.className = 'rrw-header-quick';
+    headerMain.append(title, headerQuick);
+    header.append(headerMain);
+
+    controlsFoldNode = document.createElement('details');
+    controlsFoldNode.className = 'rrw-controls-fold';
+    controlsFoldNode.open = !isCompactDialogViewport();
+    const foldSummary = document.createElement('summary');
+    foldSummary.className = 'rrw-fold-summary';
+    foldSummary.textContent = '工具与筛选';
+    const foldBody = document.createElement('div');
+    foldBody.className = 'rrw-fold-body';
+
+    controlsActionsNode = document.createElement('div');
+    controlsActionsNode.className = 'rrw-panel-actions';
 
     const searchRow = document.createElement('search');
     searchRow.className = 'rrw-search-row';
@@ -2378,14 +2508,27 @@
     searchInputNode.value = searchQuery;
     searchInputNode.addEventListener('input', () => {
       searchQuery = searchInputNode.value;
+      savedListScrollTop = 0;
       renderPanelBody();
     });
     searchRow.append(searchInputNode);
 
+    controlsFilterSlot = document.createElement('div');
+    controlsFilterSlot.className = 'rrw-filter-slot';
+
+    foldBody.append(controlsActionsNode, searchRow, controlsFilterSlot);
+    controlsFoldNode.append(foldSummary, foldBody);
+
     dialogContent = document.createElement('div');
     dialogContent.className = 'rrw-dialog-body';
 
-    dialog.append(header, searchRow, dialogContent);
+    dialogStatusNode = document.createElement('div');
+    dialogStatusNode.className = 'rrw-status';
+    dialogStatusNode.setAttribute('role', 'status');
+    dialogStatusNode.setAttribute('aria-live', 'polite');
+    dialogStatusNode.hidden = true;
+
+    dialog.append(header, controlsFoldNode, dialogContent, dialogStatusNode);
     document.body.append(dialog);
     return dialog;
   }
@@ -2412,8 +2555,28 @@
     return sortedActiveItems.length ? sortedActiveItems : sortedAllItems;
   }
 
+  function isCompactDialogViewport() {
+    return Boolean(window.matchMedia && window.matchMedia('(max-width: 640px)').matches);
+  }
+
+  function syncStatusNode() {
+    if (!dialogStatusNode) return;
+    dialogStatusNode.textContent = statusText || '';
+    dialogStatusNode.hidden = !statusText;
+  }
+
+  function capturePanelScrollState() {
+    if (!dialogContent) return;
+    const listEl = dialogContent.querySelector('.rrw-list');
+    if (listEl) savedListScrollTop = listEl.scrollTop;
+    const ioEl = dialogContent.querySelector('.rrw-io-drawer');
+    if (ioEl) savedIoScrollTop = ioEl.scrollTop;
+    if (controlsActionsNode) savedActionsScrollLeft = controlsActionsNode.scrollLeft;
+  }
+
   function renderPanelBody() {
     if (!dialog || !dialogContent) return;
+    capturePanelScrollState();
 
     const sortedAllItems = sortWishlistItems(Object.values(state.items));
     const characterItems = sortedAllItems.filter((item) => wishlistGroupKey(item) === 'character');
@@ -2438,18 +2601,65 @@
     const selectedCount = Array.from(selectedPaths).filter((p) => Boolean(state.items[p])).length;
     const taskRunning = checkingUpdates || isDownloading;
 
+    const compact = isCompactDialogViewport();
     const titleNode = dialog.querySelector('#rrw-dialog-title');
-    if (titleNode) titleNode.textContent = `心愿单 (${sortedAllItems.length})`;
+    if (titleNode) {
+      titleNode.textContent = ioDrawerOpen
+        ? '导入 / 导出中心'
+        : `心愿单 (${sortedAllItems.length})`;
+    }
 
-    const actions = dialog.querySelector('.rrw-panel-actions');
-    if (actions) {
-      actions.innerHTML = '';
+    const headerQuick = dialog.querySelector('.rrw-header-quick');
+    if (headerQuick) {
+      headerQuick.innerHTML = '';
 
       if (taskRunning) {
+        const stopQuickBtn = actionBtn('⏹ 停止', stopActiveBatchTask);
+        stopQuickBtn.className = 'rrw-btn-stop';
+        stopQuickBtn.title = '立即中止后续请求；若正在打包 ZIP，已拉取完成的文件仍会自动打包保存';
+        headerQuick.append(stopQuickBtn);
+      }
+
+      if (compact && !ioDrawerOpen) {
+        const activeFilterMarks = (panelFilter !== 'all' ? 1 : 0) + (searchQuery.trim() ? 1 : 0) + selectedTags.size;
+        const foldLabel = mobileControlsExpanded
+          ? '▲ 收起工具'
+          : (activeFilterMarks > 0 ? `⚙ 筛选(${activeFilterMarks})` : '⚙ 筛选/工具');
+        const foldBtn = actionBtn(foldLabel, () => {
+          mobileControlsExpanded = !mobileControlsExpanded;
+          renderPanelBody();
+        });
+        foldBtn.setAttribute('aria-expanded', String(mobileControlsExpanded));
+        foldBtn.setAttribute('aria-pressed', String(mobileControlsExpanded || activeFilterMarks > 0));
+        headerQuick.append(foldBtn);
+      }
+
+      const ioDrawerBtn = actionBtn(ioDrawerOpen ? '← 返回列表' : '⇄ 导入/更多', () => {
+        ioDrawerOpen = !ioDrawerOpen;
+        renderPanelBody();
+      });
+      ioDrawerBtn.setAttribute('aria-pressed', String(ioDrawerOpen));
+      ioDrawerBtn.title = '打开多格式导入（JSON / TXT清单 / 粘贴网址）与复制/CSV/Markdown 导出工作台';
+
+      const closeButton = actionBtn(compact ? '✕' : '关闭', closePanel);
+      closeButton.setAttribute('aria-label', '关闭心愿单');
+
+      headerQuick.append(ioDrawerBtn, closeButton);
+    }
+
+    if (controlsFoldNode) {
+      controlsFoldNode.hidden = ioDrawerOpen;
+      controlsFoldNode.open = !ioDrawerOpen && (!compact || mobileControlsExpanded);
+    }
+
+    if (controlsActionsNode && !ioDrawerOpen) {
+      controlsActionsNode.innerHTML = '';
+
+      if (taskRunning && !compact) {
         const stopBtn = actionBtn('⏹ 停止任务(保留已下)', stopActiveBatchTask);
         stopBtn.className = 'rrw-btn-stop';
         stopBtn.title = '立即中止后续请求；若正在打包 ZIP，已拉取完成的文件仍会自动打包保存';
-        actions.append(stopBtn);
+        controlsActionsNode.append(stopBtn);
       }
 
       const checkUpdBtn = actionBtn(checkingUpdates ? '检查中...' : '🔄 同步更新/下载量', checkAllWishlistUpdates);
@@ -2480,25 +2690,38 @@
       );
       exportJsonBtn.title = '导出完整心愿单 JSON 备份（含私人备注、标签、Proton 外链、下载量与追更记录）';
 
-      const ioDrawerBtn = actionBtn('⇄ 导入/更多', () => {
-        ioDrawerOpen = !ioDrawerOpen;
-        renderPanelBody();
-      });
-      ioDrawerBtn.setAttribute('aria-pressed', String(ioDrawerOpen));
-      ioDrawerBtn.title = '打开多格式导入（JSON / TXT清单 / 粘贴网址）与复制/CSV/Markdown 导出面板';
-
-      const closeButton = actionBtn('关闭', closePanel);
-
-      actions.append(checkUpdBtn, zipDownloadBtn, downloadSelectedButton, exportLinksBtn, exportJsonBtn, ioDrawerBtn, closeButton);
+      controlsActionsNode.append(checkUpdBtn, zipDownloadBtn, downloadSelectedButton, exportLinksBtn, exportJsonBtn);
+      controlsActionsNode.scrollLeft = savedActionsScrollLeft;
     }
 
     const searchRow = dialog.querySelector('.rrw-search-row');
-    if (searchRow) searchRow.hidden = sortedAllItems.length === 0;
+    if (searchRow) searchRow.hidden = ioDrawerOpen || sortedAllItems.length === 0;
+
+    if (controlsFilterSlot) {
+      controlsFilterSlot.innerHTML = '';
+      if (!ioDrawerOpen && sortedAllItems.length > 0) {
+        controlsFilterSlot.append(createFilterBar(
+          sortedAllItems,
+          characterItems,
+          presetItems,
+          moduleItems,
+          protonItems,
+          updatedItems,
+          tabItems,
+          activeItems,
+          selectedCount
+        ));
+      }
+    }
 
     dialogContent.innerHTML = '';
 
     if (ioDrawerOpen) {
-      dialogContent.append(createIoDrawer(sortedAllItems, activeItems, selectedCount));
+      const ioView = createIoDrawer(sortedAllItems, activeItems, selectedCount);
+      dialogContent.append(ioView);
+      ioView.scrollTop = savedIoScrollTop;
+      syncStatusNode();
+      return;
     }
 
     if (!sortedAllItems.length) {
@@ -2506,21 +2729,9 @@
       empty.className = 'rrw-empty';
       empty.textContent = '还没有加入心愿单的角色卡、预设或模块。点击卡片右上角的 ♡ 收藏，或点上方“⇄ 导入/更多”从文件/网址清单导入。';
       dialogContent.append(empty);
-      if (statusText) appendStatusNode();
+      syncStatusNode();
       return;
     }
-
-    dialogContent.append(createFilterBar(
-      sortedAllItems,
-      characterItems,
-      presetItems,
-      moduleItems,
-      protonItems,
-      updatedItems,
-      tabItems,
-      activeItems,
-      selectedCount
-    ));
 
     if (!activeItems.length) {
       const empty = document.createElement('div');
@@ -2536,18 +2747,10 @@
       list.className = 'rrw-list';
       activeItems.forEach((item) => list.append(createWishlistRow(item)));
       dialogContent.append(list);
+      list.scrollTop = savedListScrollTop;
     }
 
-    if (statusText) appendStatusNode();
-  }
-
-  function appendStatusNode() {
-    const statusNode = document.createElement('div');
-    statusNode.className = 'rrw-status';
-    statusNode.setAttribute('role', 'status');
-    statusNode.setAttribute('aria-live', 'polite');
-    statusNode.textContent = statusText;
-    dialogContent.append(statusNode);
+    syncStatusNode();
   }
 
   function createIoDrawer(sortedAllItems, activeItems, selectedCount) {
@@ -2557,6 +2760,18 @@
 
     const scopeItems = getExportScopeItems(sortedAllItems, activeItems);
     const scopeHint = selectedCount > 0 ? `已勾选 ${selectedCount} 项` : `当前列表 ${scopeItems.length} 项`;
+
+    const topbar = document.createElement('div');
+    topbar.className = 'rrw-io-topbar';
+    const topTitle = document.createElement('span');
+    topTitle.className = 'rrw-io-topbar-title';
+    topTitle.textContent = `导入 / 导出工作台（当前共 ${sortedAllItems.length} 条）`;
+    const backBtn = actionBtn('← 返回心愿单列表', () => {
+      ioDrawerOpen = false;
+      renderPanelBody();
+    });
+    topbar.append(topTitle, backBtn);
+    drawer.append(topbar);
 
     // 1. 导出增强区
     const expSec = document.createElement('div');
@@ -2597,25 +2812,27 @@
     impLbl.className = 'rrw-io-label';
     impLbl.textContent = '📥 智能导入（兼容心愿单 JSON / “日期+标题+网址” TXT / Markdown / 纯网址列表）';
 
-    const modeRow = document.createElement('div');
-    modeRow.className = 'rrw-io-row';
+    const modeGrid = document.createElement('div');
+    modeGrid.className = 'rrw-io-mode-grid';
 
-    const mergeModeBtn = actionBtn('模式：增量合并（推荐）', () => {
+    const mergeModeBtn = actionBtn('模式：增量合并（并集·推荐）', () => {
       importMergeMode = 'merge';
       renderPanelBody();
     });
     mergeModeBtn.setAttribute('aria-pressed', String(importMergeMode === 'merge'));
 
-    const replaceModeBtn = actionBtn('模式：覆盖替换', () => {
+    const replaceModeBtn = actionBtn('模式：覆盖替换（清空旧列表）', () => {
       importMergeMode = 'replace';
       renderPanelBody();
     });
     replaceModeBtn.setAttribute('aria-pressed', String(importMergeMode === 'replace'));
+    modeGrid.append(mergeModeBtn, replaceModeBtn);
 
+    const fileRow = document.createElement('div');
+    fileRow.className = 'rrw-io-row';
     const pickFileBtn = actionBtn('📂 选择文件导入 (.json/.txt/.md/.csv)', () => triggerMultiFormatFileImport());
     pickFileBtn.className = 'rrw-btn-accent';
-
-    modeRow.append(mergeModeBtn, replaceModeBtn, pickFileBtn);
+    fileRow.append(pickFileBtn);
 
     const pasteBox = document.createElement('textarea');
     pasteBox.className = 'rrw-io-textarea';
@@ -2644,7 +2861,7 @@
     hint.textContent = '提示：从网址/TXT导入后，点一次顶栏“🔄 同步更新/下载量”即可自动补齐封面、作者、下载量与 Proton 外链。';
     pasteActions.append(applyPasteBtn, hint);
 
-    impSec.append(impLbl, modeRow, pasteBox, pasteActions);
+    impSec.append(impLbl, modeGrid, fileRow, pasteBox, pasteActions);
 
     // 3. 下载协议与危险操作区
     const cfgSec = document.createElement('div');
@@ -2686,6 +2903,7 @@
   function createWishlistTab(filter, labelText) {
     const btn = actionBtn(labelText, () => {
       panelFilter = filter;
+      savedListScrollTop = 0;
       renderPanelBody();
     });
     btn.className = 'rrw-tab';
@@ -2727,6 +2945,7 @@
           ? (sortPref.dir === 'desc' ? 'asc' : 'desc')
           : opt.defaultDir;
         writeSortPref({ by: opt.key, dir: nextDir });
+        savedListScrollTop = 0;
         if (opt.key === 'downloads' && allItems.some((it) => !it.downloadNum)) {
           statusText = '提示：部分早期收藏卡尚未记录下载量，点击上方“🔄 同步更新/下载量”即可一键补齐。';
         }
