@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RisuRealm UI Plus
 // @namespace    https://realm.risuai.net/
-// @version      2.5.0
+// @version      2.5.1
 // @license      MIT
 // @description  全方位现代化增强 RisuRealm（桌面+手机双端适配）：SvelteKit 水合零冲突、高对比度深浅色主题、极速图片预载、上传日期与简介更新日志双显、Proton Drive 等外置网盘醒目标注、列表展开全文、直达排序栏、一键解锁 NSFW、多Tag组合搜索、创作者主页排序与本地屏蔽器。
 // @description:en Modernize RisuRealm (Desktop & Mobile): hydration-safe SPA enhancements, high-contrast light/dark theme, fast image preconnect, upload & changelog dates, Proton Drive link badges, inline full description toggle, 1-tap sort & NSFW unlock, multi-tag search builder, creator sorter & local blocker.
@@ -1265,6 +1265,12 @@
       z-index: 6;
     }
 
+    .rrui-img-dl-strip.is-flow {
+      border-radius: 6px;
+      margin-top: 4px;
+      position: static;
+    }
+
     .rrui-detail-dl-strip {
       display: flex;
       justify-content: center;
@@ -2311,14 +2317,21 @@
     try { localStorage.setItem(DL_MARKS_KEY, encoded); } catch (_) {}
   }
 
-  function syncImgDownloadedStrip(container, path, cardPayload, isDetail) {
-    if (!container || !path) return;
+  function syncImgDownloadedStrip(container, path, cardPayload, isDetail, anchorImg) {
+    if ((!container && !anchorImg) || !path) return;
     const dlMap = readSharedDownloadedMap();
     const ts = dlMap[path] || '';
-    const cls = isDetail ? 'rrui-detail-dl-strip' : 'rrui-img-dl-strip';
-    let strip = isDetail
-      ? (container.parentElement && container.parentElement.querySelector(':scope > .rrui-detail-dl-strip'))
-      : container.querySelector(':scope > .rrui-img-dl-strip');
+    const isFlow = !isDetail && !container && Boolean(anchorImg);
+    const cls = isDetail ? 'rrui-detail-dl-strip' : (isFlow ? 'rrui-img-dl-strip is-flow' : 'rrui-img-dl-strip');
+    let strip = null;
+    if (isDetail) {
+      const parent = (anchorImg && anchorImg.parentElement) || (container && container.parentElement);
+      strip = parent && parent.querySelector(':scope > .rrui-detail-dl-strip');
+    } else if (isFlow) {
+      strip = anchorImg.parentElement && anchorImg.parentElement.querySelector(':scope > .rrui-img-dl-strip.is-flow');
+    } else {
+      strip = container.querySelector(':scope > .rrui-img-dl-strip');
+    }
 
     if (!strip) {
       strip = document.createElement('div');
@@ -2343,12 +2356,19 @@
             path: curPath,
           },
         }));
-        syncImgDownloadedStrip(container, curPath, payload, isDetail);
-        showToast(nextIso ? `已标记已下载 (${formatYyMmDd(nextIso)}) 并同步心愿单` : '已清除该卡的已下载标记');
+        syncImgDownloadedStrip(container, curPath, payload, isDetail, anchorImg);
+        showToast(nextIso ? `已标记已入库 (${formatYyMmDd(nextIso)}) 并同步心愿单` : '已清除该卡的已入库标记');
       });
       strip.append(btn);
-      if (isDetail) container.insertAdjacentElement('afterend', strip);
-      else container.append(strip);
+      if (isDetail) {
+        if (anchorImg) anchorImg.insertAdjacentElement('afterend', strip);
+        else container.insertAdjacentElement('afterend', strip);
+      } else if (isFlow) {
+        anchorImg.insertAdjacentElement('afterend', strip);
+      } else {
+        if (getComputedStyle(container).position === 'static') container.style.position = 'relative';
+        container.append(strip);
+      }
     }
 
     strip.dataset.rruiPath = path;
@@ -2356,10 +2376,10 @@
     const btn = strip.querySelector('.rrui-img-dl-btn');
     if (btn) {
       btn.dataset.downloaded = ts ? '1' : '0';
-      btn.textContent = ts ? `✓ 已下 ${formatYyMmDd(ts)}` : '☐ 标已下';
+      btn.textContent = ts ? `✓ 已入库 ${formatYyMmDd(ts)}` : '☐ 标已入库';
       btn.title = ts
-        ? `已下载标记时间：${formatFullDateTime(ts)}（点击取消标记）`
-        : '手动标记为已下载（将自动同步加入心愿单并记录时间）';
+        ? `已入库/已下载时间：${formatFullDateTime(ts)}（点击取消标记）`
+        : '手动标记为已入库/已下载（将自动同步加入心愿单并记录时间）';
     }
   }
 
@@ -2923,10 +2943,10 @@
         if (dlB) dlB.hidden = !cardId || Boolean(meta && meta.license === 'private');
       }
 
-      // 3. 封面图片正下方手动标记已下载 + 时间戳（屏蔽作者按钮已收敛至作者个人页）
-      if (imgBox && cardId) {
+      // 3. 封面图片正下方手动标记已入库/已下载 + 时间戳（兼容无 div.relative 的卡片结构）
+      if ((imgBox || img) && cardId) {
         const cardPath = `/character/${cardId}`;
-        syncImgDownloadedStrip(imgBox, cardPath, {
+        syncImgDownloadedStrip(imgBox || null, cardPath, {
           author: (meta && meta.authorname) || domAuthor || '',
           descDigest: (meta && meta.desc) || '',
           download: (meta && meta.download) || '',
@@ -2934,7 +2954,7 @@
           path: cardPath,
           title: domTitle || (meta && meta.name) || cardId,
           type: (meta && meta.type) || 'character',
-        }, false);
+        }, false, img || null);
       }
 
       const contentCol = heading && heading.parentElement;
@@ -3349,7 +3369,7 @@
       const prose = topCard.querySelector('.prose');
       const proseText = (prose && prose.textContent) || '';
 
-      if (heroWrap && detailPath) {
+      if ((heroImg || heroWrap) && detailPath) {
         syncImgDownloadedStrip(heroWrap, detailPath, {
           author: ((creatorLink && creatorLink.textContent) || '').replace(/^By\s+/i, '').trim(),
           descDigest: proseText.slice(0, 260),
@@ -3358,7 +3378,7 @@
           path: detailPath,
           title: (detailTitleEl && detailTitleEl.textContent.trim()) || (meta && meta.name) || cardId,
           type: (meta && meta.type) || 'character',
-        }, true);
+        }, true, heroImg || null);
       }
 
       const domProtonUrls = extractProtonUrls(proseText);
