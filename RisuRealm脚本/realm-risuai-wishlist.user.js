@@ -1,5 +1,3 @@
-
-若要退出全屏模式，请按 Esc 键
 // ==UserScript==
 // @name         RisuRealm Wishlist
 // @namespace    https://realm.risuai.net/
@@ -5273,4 +5271,3 @@
     });
   }
 })();
-当前显示realm-risuai-ui-plus.user.js。
