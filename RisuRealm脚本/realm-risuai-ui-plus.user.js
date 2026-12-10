@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RisuRealm UI Plus
 // @namespace    https://realm.risuai.net/
-// @version      2.5.1
+// @version      2.5.2
 // @license      MIT
 // @description  全方位现代化增强 RisuRealm（桌面+手机双端适配）：SvelteKit 水合零冲突、高对比度深浅色主题、极速图片预载、上传日期与简介更新日志双显、Proton Drive 等外置网盘醒目标注、列表展开全文、直达排序栏、一键解锁 NSFW、多Tag组合搜索、创作者主页排序与本地屏蔽器。
 // @description:en Modernize RisuRealm (Desktop & Mobile): hydration-safe SPA enhancements, high-contrast light/dark theme, fast image preconnect, upload & changelog dates, Proton Drive link badges, inline full description toggle, 1-tap sort & NSFW unlock, multi-tag search builder, creator sorter & local blocker.
@@ -696,11 +696,11 @@
 
     /* 封面左下角快捷操作组 (看原图 + 免进详情页一键下载) */
     .rrui-card-tools {
-      bottom: 6px;
       display: flex;
       gap: 5px;
       left: 6px;
       position: absolute;
+      top: 6px;
       z-index: 18;
     }
 
@@ -1249,33 +1249,41 @@
       background: rgba(16, 185, 129, 0.24);
     }
 
-    /* 图片正下方手动已下载标记与时间戳 */
+    /* 图片正下方手动已入库标记与时间戳（常规文档流，绝不覆盖封面或与按钮重叠） */
     .rrui-img-dl-strip {
       align-items: center;
       background: rgba(15, 23, 42, 0.86);
-      backdrop-filter: blur(6px);
-      border-top: 1px solid rgba(255, 255, 255, 0.14);
-      bottom: 0;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 6px;
+      box-sizing: border-box;
       display: flex;
       justify-content: center;
-      left: 0;
-      padding: 3px 5px;
-      position: absolute;
-      right: 0;
-      z-index: 6;
-    }
-
-    .rrui-img-dl-strip.is-flow {
-      border-radius: 6px;
       margin-top: 4px;
+      padding: 3px 5px;
       position: static;
+      width: 100%;
     }
 
     .rrui-detail-dl-strip {
+      align-items: center;
       display: flex;
-      justify-content: center;
-      margin-top: 6px;
+      flex-basis: 100%;
+      justify-content: flex-start;
+      margin-top: 8px;
       width: 100%;
+    }
+
+    .rrui-detail-dl-strip .rrui-img-dl-btn {
+      background: rgba(15, 23, 42, 0.88);
+      border-color: rgba(148, 163, 184, 0.5);
+      color: #f8fafc;
+      padding: 4px 10px;
+    }
+
+    .rrui-detail-dl-strip .rrui-img-dl-btn[data-downloaded="1"] {
+      background: #065f46;
+      border-color: #10b981;
+      color: #ecfdf5;
     }
 
     .rrui-img-dl-btn {
@@ -2321,17 +2329,9 @@
     if ((!container && !anchorImg) || !path) return;
     const dlMap = readSharedDownloadedMap();
     const ts = dlMap[path] || '';
-    const isFlow = !isDetail && !container && Boolean(anchorImg);
-    const cls = isDetail ? 'rrui-detail-dl-strip' : (isFlow ? 'rrui-img-dl-strip is-flow' : 'rrui-img-dl-strip');
-    let strip = null;
-    if (isDetail) {
-      const parent = (anchorImg && anchorImg.parentElement) || (container && container.parentElement);
-      strip = parent && parent.querySelector(':scope > .rrui-detail-dl-strip');
-    } else if (isFlow) {
-      strip = anchorImg.parentElement && anchorImg.parentElement.querySelector(':scope > .rrui-img-dl-strip.is-flow');
-    } else {
-      strip = container.querySelector(':scope > .rrui-img-dl-strip');
-    }
+    const cls = isDetail ? 'rrui-detail-dl-strip' : 'rrui-img-dl-strip';
+    const hostParent = (anchorImg && anchorImg.parentElement) || container;
+    let strip = hostParent && hostParent.querySelector(`:scope > .${cls}`);
 
     if (!strip) {
       strip = document.createElement('div');
@@ -2348,25 +2348,25 @@
         const nextIso = currentlyDone ? '' : new Date().toISOString();
         writeLocalDownloadMark(curPath, nextIso);
         const payload = strip._rruiCardPayload || cardPayload || {};
-        window.dispatchEvent(new CustomEvent('rrw:toggle-downloaded', {
+        const toggleEvt = () => new CustomEvent('rrw:toggle-downloaded', {
           detail: {
             ...payload,
             downloaded: !currentlyDone,
             downloadedAt: nextIso,
             path: curPath,
           },
-        }));
+        });
+        window.dispatchEvent(toggleEvt());
+        if (pageWin && pageWin !== window && typeof pageWin.dispatchEvent === 'function') {
+          try { pageWin.dispatchEvent(toggleEvt()); } catch (_) {}
+        }
         syncImgDownloadedStrip(container, curPath, payload, isDetail, anchorImg);
         showToast(nextIso ? `已标记已入库 (${formatYyMmDd(nextIso)}) 并同步心愿单` : '已清除该卡的已入库标记');
       });
       strip.append(btn);
-      if (isDetail) {
-        if (anchorImg) anchorImg.insertAdjacentElement('afterend', strip);
-        else container.insertAdjacentElement('afterend', strip);
-      } else if (isFlow) {
+      if (anchorImg) {
         anchorImg.insertAdjacentElement('afterend', strip);
-      } else {
-        if (getComputedStyle(container).position === 'static') container.style.position = 'relative';
+      } else if (container) {
         container.append(strip);
       }
     }
@@ -2481,6 +2481,10 @@
         syncCreatorMuteButton();
       });
       creatorToolbar.append(muteAuthorBtn);
+      window.dispatchEvent(new CustomEvent('rrui:creator-toolbar-ready'));
+      if (pageWin && pageWin !== window && typeof pageWin.dispatchEvent === 'function') {
+        try { pageWin.dispatchEvent(new CustomEvent('rrui:creator-toolbar-ready')); } catch (_) {}
+      }
     }
 
     syncCreatorMuteButton();
@@ -3348,7 +3352,9 @@
     const cardId = idMatch ? idMatch[1] : '';
     const meta = cardId ? cardMetaMap.get(cardId) : null;
 
-    const topCard = document.querySelector('div.container div.border.rounded-t-md');
+    const topCard = document.querySelector('div.container div.border.rounded-t-md')
+      || document.querySelector('div.container > div.border')
+      || document.querySelector('div.container');
     if (topCard) {
       const heroImg = topCard.querySelector('img:not(.cc)');
       if (heroImg && heroImg.dataset.rruiImgOpt !== '1') {
