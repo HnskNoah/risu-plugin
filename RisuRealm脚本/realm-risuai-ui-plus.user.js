@@ -1,7 +1,9 @@
+
+若要退出全屏模式，请按 Esc 键
 // ==UserScript==
 // @name         RisuRealm UI Plus
 // @namespace    https://realm.risuai.net/
-// @version      2.3.1
+// @version      2.5.0
 // @license      MIT
 // @description  全方位现代化增强 RisuRealm（桌面+手机双端适配）：SvelteKit 水合零冲突、高对比度深浅色主题、极速图片预载、上传日期与简介更新日志双显、Proton Drive 等外置网盘醒目标注、列表展开全文、直达排序栏、一键解锁 NSFW、多Tag组合搜索、创作者主页排序与本地屏蔽器。
 // @description:en Modernize RisuRealm (Desktop & Mobile): hydration-safe SPA enhancements, high-contrast light/dark theme, fast image preconnect, upload & changelog dates, Proton Drive link badges, inline full description toggle, 1-tap sort & NSFW unlock, multi-tag search builder, creator sorter & local blocker.
@@ -38,6 +40,9 @@
   let activeThemeMode = null;
   const BLOCKLIST_KEY = 'rrui:blocklist:v1';
   const NON_COMMERCIAL_KEY = 'rrw:noncommercial:v1';
+  const WISHLIST_STORE_KEY = 'rrw:wishlist:v1';
+  const DL_MARKS_KEY = 'rrw:dl_marks:v1';
+  const ASSET_MENTION_RE = /\bassets?\b|\bassert\b|에셋(?:이)?/i;
   const BROADCAST_NAME = 'rrui:sync:v22';
   const TAB_ID = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
     ? crypto.randomUUID()
@@ -1214,6 +1219,170 @@
       transform: translateX(-50%);
       z-index: 2147483647;
     }
+
+    .rrui-badge--asset-ext {
+      background: rgba(16, 185, 129, 0.16);
+      border-color: rgba(16, 185, 129, 0.42);
+      color: var(--rrui-badge-lore-fg);
+      font-weight: 700;
+    }
+
+    .rrui-ext-search-group {
+      align-items: center;
+      display: inline-flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      margin-left: 4px;
+    }
+
+    .rrui-ext-search-btn {
+      background: rgba(16, 185, 129, 0.12);
+      border: 1px solid rgba(16, 185, 129, 0.38);
+      border-radius: 999px;
+      color: var(--rrui-badge-lore-fg);
+      cursor: pointer;
+      font: 700 11.5px/1.2 system-ui, sans-serif;
+      min-block-size: 26px;
+      padding: 3px 9px;
+      white-space: nowrap;
+    }
+
+    .rrui-ext-search-btn:hover {
+      background: rgba(16, 185, 129, 0.24);
+    }
+
+    /* 图片正下方手动已下载标记与时间戳 */
+    .rrui-img-dl-strip {
+      align-items: center;
+      background: rgba(15, 23, 42, 0.86);
+      backdrop-filter: blur(6px);
+      border-top: 1px solid rgba(255, 255, 255, 0.14);
+      bottom: 0;
+      display: flex;
+      justify-content: center;
+      left: 0;
+      padding: 3px 5px;
+      position: absolute;
+      right: 0;
+      z-index: 6;
+    }
+
+    .rrui-detail-dl-strip {
+      display: flex;
+      justify-content: center;
+      margin-top: 6px;
+      width: 100%;
+    }
+
+    .rrui-img-dl-btn {
+      align-items: center;
+      background: rgba(30, 41, 59, 0.86);
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      border-radius: 999px;
+      color: #e2e8f0;
+      cursor: pointer;
+      display: inline-flex;
+      font: 700 11px/1.2 system-ui, sans-serif;
+      gap: 3px;
+      justify-content: center;
+      max-width: 100%;
+      min-block-size: 22px;
+      padding: 2px 7px;
+      white-space: nowrap;
+    }
+
+    .rrui-img-dl-btn:hover {
+      background: rgba(51, 65, 85, 0.95);
+    }
+
+    .rrui-img-dl-btn[data-downloaded="1"] {
+      background: rgba(16, 185, 129, 0.24);
+      border-color: rgba(52, 211, 153, 0.65);
+      color: #a7f3d0;
+    }
+
+    /* 下载可观测性实时进度浮层（popover="manual" + 原生 <progress>） */
+    .rrui-dl-progress-pop {
+      background: rgba(15, 23, 42, 0.96);
+      border: 1px solid rgba(96, 165, 250, 0.45);
+      border-radius: 14px;
+      bottom: max(72px, calc(env(safe-area-inset-bottom, 0px) + 64px));
+      box-shadow: 0 18px 46px rgba(0, 0, 0, 0.45);
+      color: #f8fafc;
+      font: 12.5px/1.4 system-ui, sans-serif;
+      inset: auto max(14px, env(safe-area-inset-right, 0px)) max(72px, calc(env(safe-area-inset-bottom, 0px) + 64px)) auto;
+      margin: 0;
+      max-width: min(360px, calc(100dvw - 24px));
+      padding: 11px 13px;
+      position: fixed;
+      width: 340px;
+      z-index: 2147483646;
+    }
+
+    .rrui-dl-progress-head {
+      align-items: center;
+      display: flex;
+      gap: 8px;
+      justify-content: space-between;
+      margin-bottom: 6px;
+    }
+
+    .rrui-dl-progress-title {
+      font-weight: 700;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .rrui-dl-progress-meta {
+      color: #cbd5e1;
+      font-size: 11.5px;
+      margin-top: 5px;
+      word-break: break-word;
+    }
+
+    progress.rrui-dl-progress-bar {
+      accent-color: #38bdf8;
+      appearance: none;
+      background: rgba(148, 163, 184, 0.22);
+      border: 0 solid;
+      border-radius: 999px;
+      display: block;
+      height: 8px;
+      overflow: clip;
+      width: 100%;
+    }
+
+    progress.rrui-dl-progress-bar::-webkit-progress-bar {
+      background: rgba(148, 163, 184, 0.22);
+    }
+
+    progress.rrui-dl-progress-bar::-webkit-progress-value {
+      background: linear-gradient(90deg, #38bdf8, #34d399);
+      border-radius: 999px;
+    }
+
+    progress.rrui-dl-progress-bar::-moz-progress-bar {
+      background: linear-gradient(90deg, #38bdf8, #34d399);
+      border-radius: 999px;
+    }
+
+    .rrui-dl-progress-actions {
+      display: flex;
+      gap: 6px;
+      margin-top: 7px;
+      justify-content: flex-end;
+    }
+
+    .rrui-dl-progress-actions button {
+      background: rgba(255, 255, 255, 0.1);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      border-radius: 8px;
+      color: #f8fafc;
+      cursor: pointer;
+      font: 600 11.5px/1.2 system-ui, sans-serif;
+      padding: 3px 9px;
+    }
   `;
 
   let pagerNav;
@@ -1265,6 +1434,7 @@
       window.addEventListener('scroll', scheduleScrollControls, { passive: true });
       window.addEventListener('resize', scheduleScrollControls, { passive: true });
       window.addEventListener('popstate', scheduleEnhancements);
+      window.addEventListener('rrw:state-updated', scheduleEnhancements);
     });
   });
 
@@ -1459,6 +1629,7 @@
       name: card.name ?? prev.name ?? '',
       original: card.original ?? prev.original ?? '',
       protonUrls: extractProtonUrls(desc),
+      hasAssetMention: ASSET_MENTION_RE.test(`${card.name || ''} ${desc || ''}`),
       tags: Array.isArray(card.tags) ? card.tags : (prev.tags || []),
       type: card.type ?? prev.type ?? 'normal',
       uploadDateInfo: decodeRealmEpochMinutes(rawDate),
@@ -2051,6 +2222,172 @@
       });
       sortGroup.append(btn);
     });
+
+    let extSearchGrp = filterRow.querySelector(':scope > .rrui-ext-search-group');
+    if (!extSearchGrp) {
+      extSearchGrp = document.createElement('div');
+      extSearchGrp.className = 'rrui-ext-search-group';
+      extSearchGrp.setAttribute('role', 'group');
+      extSearchGrp.setAttribute('aria-label', '外置资产快捷搜索');
+      [
+        { kw: 'asset', label: '🔎 搜 asset' },
+        { kw: '에셋이', label: '🔎 搜 에셋이' },
+      ].forEach((item) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'rrui-ext-search-btn';
+        b.textContent = item.label;
+        b.title = `外置搜索包含 "${item.kw}" 的卡片`;
+        b.addEventListener('click', () => {
+          const nextUrl = new URL('/', location.origin);
+          const curUrl = new URL(location.href);
+          if (curUrl.searchParams.get('nsfw') === 'true') nextUrl.searchParams.set('nsfw', 'true');
+          nextUrl.searchParams.set('q', item.kw);
+          spaNavigate(nextUrl.href);
+        });
+        extSearchGrp.append(b);
+      });
+      filterRow.insertBefore(extSearchGrp, divider);
+    }
+  }
+
+
+  function formatYyMmDd(dateInput) {
+    const d = dateInput ? new Date(dateInput) : new Date();
+    if (Number.isNaN(d.getTime())) return '';
+    const yy = String(d.getFullYear()).slice(-2);
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    return `${yy}_${mm}_${dd}`;
+  }
+
+  function formatFullDateTime(dateInput) {
+    const d = dateInput ? new Date(dateInput) : new Date();
+    if (Number.isNaN(d.getTime())) return '';
+    const yyyy = d.getFullYear();
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mi = String(d.getMinutes()).padStart(2, '0');
+    return `${yyyy}-${mm}-${dd} ${hh}:${mi}`;
+  }
+
+  function readSharedDownloadedMap() {
+    const map = Object.create(null);
+    const mergeFrom = (raw) => {
+      if (!raw) return;
+      try {
+        const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+        const items = (parsed && parsed.items && typeof parsed.items === 'object') ? parsed.items : parsed;
+        if (!items || typeof items !== 'object') return;
+        Object.entries(items).forEach(([p, val]) => {
+          const ts = typeof val === 'string' ? val : (val && val.downloadedAt) || '';
+          if (ts) map[p] = ts;
+        });
+      } catch (_) {}
+    };
+    try {
+      if (typeof GM_getValue === 'function') {
+        mergeFrom(GM_getValue(WISHLIST_STORE_KEY, null));
+        mergeFrom(GM_getValue(DL_MARKS_KEY, null));
+      }
+    } catch (_) {}
+    try {
+      mergeFrom(localStorage.getItem(WISHLIST_STORE_KEY));
+      mergeFrom(localStorage.getItem(DL_MARKS_KEY));
+    } catch (_) {}
+    return map;
+  }
+
+  function writeLocalDownloadMark(path, isoTs) {
+    let cur = {};
+    try {
+      const raw = typeof GM_getValue === 'function' ? GM_getValue(DL_MARKS_KEY, null) : localStorage.getItem(DL_MARKS_KEY);
+      cur = raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : {};
+    } catch (_) { cur = {}; }
+    if (!cur || typeof cur !== 'object') cur = {};
+    if (isoTs) cur[path] = isoTs;
+    else delete cur[path];
+    const encoded = JSON.stringify(cur);
+    try { if (typeof GM_setValue === 'function') GM_setValue(DL_MARKS_KEY, encoded); } catch (_) {}
+    try { localStorage.setItem(DL_MARKS_KEY, encoded); } catch (_) {}
+  }
+
+  function syncImgDownloadedStrip(container, path, cardPayload, isDetail) {
+    if (!container || !path) return;
+    const dlMap = readSharedDownloadedMap();
+    const ts = dlMap[path] || '';
+    const cls = isDetail ? 'rrui-detail-dl-strip' : 'rrui-img-dl-strip';
+    let strip = isDetail
+      ? (container.parentElement && container.parentElement.querySelector(':scope > .rrui-detail-dl-strip'))
+      : container.querySelector(':scope > .rrui-img-dl-strip');
+
+    if (!strip) {
+      strip = document.createElement('div');
+      strip.className = cls;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'rrui-img-dl-btn';
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const curPath = strip.dataset.rruiPath || path;
+        const latestMap = readSharedDownloadedMap();
+        const currentlyDone = Boolean(latestMap[curPath]);
+        const nextIso = currentlyDone ? '' : new Date().toISOString();
+        writeLocalDownloadMark(curPath, nextIso);
+        const payload = strip._rruiCardPayload || cardPayload || {};
+        window.dispatchEvent(new CustomEvent('rrw:toggle-downloaded', {
+          detail: {
+            ...payload,
+            downloaded: !currentlyDone,
+            downloadedAt: nextIso,
+            path: curPath,
+          },
+        }));
+        syncImgDownloadedStrip(container, curPath, payload, isDetail);
+        showToast(nextIso ? `已标记已下载 (${formatYyMmDd(nextIso)}) 并同步心愿单` : '已清除该卡的已下载标记');
+      });
+      strip.append(btn);
+      if (isDetail) container.insertAdjacentElement('afterend', strip);
+      else container.append(strip);
+    }
+
+    strip.dataset.rruiPath = path;
+    strip._rruiCardPayload = cardPayload;
+    const btn = strip.querySelector('.rrui-img-dl-btn');
+    if (btn) {
+      btn.dataset.downloaded = ts ? '1' : '0';
+      btn.textContent = ts ? `✓ 已下 ${formatYyMmDd(ts)}` : '☐ 标已下';
+      btn.title = ts
+        ? `已下载标记时间：${formatFullDateTime(ts)}（点击取消标记）`
+        : '手动标记为已下载（将自动同步加入心愿单并记录时间）';
+    }
+  }
+
+  function resolveCurrentCreatorName() {
+    const m = location.pathname.match(/^\/creator\/([^/?#]+)/);
+    if (m && m[1]) {
+      try { return decodeURIComponent(m[1]).trim(); } catch (_) { return m[1].trim(); }
+    }
+    const h = document.querySelector('div.container h1, div.container h2');
+    return h ? (h.textContent || '').trim() : '';
+  }
+
+  function isAuthorBlocked(authorName) {
+    const key = String(authorName || '').trim().toLowerCase();
+    if (!key) return false;
+    return ((blocklist && blocklist.authors) || []).some((a) => String(a || '').trim().toLowerCase() === key);
+  }
+
+  function syncCreatorMuteButton() {
+    if (!creatorToolbar) return;
+    const btn = creatorToolbar.querySelector('button[data-rrui-creator-mute="1"]');
+    if (!btn) return;
+    const authorName = resolveCurrentCreatorName();
+    const blocked = isAuthorBlocked(authorName);
+    btn.textContent = blocked ? '✓ 已屏蔽此作者(点击取消)' : '🚫 屏蔽此作者';
+    btn.setAttribute('aria-pressed', String(blocked));
   }
 
   function isCreatorPage() {
@@ -2082,6 +2419,7 @@
         { key: 'latest', label: '最新上传' },
         { key: 'downloads', label: '最高下载' },
         { key: 'proton', label: '仅看含 Proton 盘' },
+        { key: 'asset_mention', label: '仅看含 Asset/에셋' },
       ];
 
       modes.forEach((m) => {
@@ -2107,8 +2445,27 @@
         applyCreatorSortAndFilter(grid);
       });
       creatorToolbar.append(inp);
+
+      const muteAuthorBtn = document.createElement('button');
+      muteAuthorBtn.type = 'button';
+      muteAuthorBtn.className = 'rrui-mute-author-btn';
+      muteAuthorBtn.dataset.rruiCreatorMute = '1';
+      muteAuthorBtn.addEventListener('click', () => {
+        const authorName = resolveCurrentCreatorName();
+        if (!authorName) return;
+        const alreadyBlocked = isAuthorBlocked(authorName);
+        if (alreadyBlocked) {
+          removeBlockItem('authors', authorName);
+          showToast(`已取消屏蔽作者 "${authorName}"`);
+        } else if (confirm(`确定在列表中屏蔽作者 "${authorName}" 的作品吗？（可在顶栏 🚫 屏蔽 中随时恢复）`)) {
+          addBlockItem('authors', authorName);
+        }
+        syncCreatorMuteButton();
+      });
+      creatorToolbar.append(muteAuthorBtn);
     }
 
+    syncCreatorMuteButton();
     applyCreatorSortAndFilter(grid);
   }
 
@@ -2125,8 +2482,9 @@
       const m = (card.getAttribute('href') || '').match(/\/character\/([^/?#]+)/);
       const meta = m ? cardMetaMap.get(m[1]) : null;
       const protonOnlyFail = creatorSortMode === 'proton' && !(meta && meta.protonUrls && meta.protonUrls.length);
+      const assetOnlyFail = creatorSortMode === 'asset_mention' && !(meta ? meta.hasAssetMention : ASSET_MENTION_RE.test(card.textContent || ''));
       const textFail = q && !`${(meta && meta.name) || ''} ${(meta && meta.desc) || ''} ${card.textContent || ''}`.toLowerCase().includes(q);
-      card.classList.toggle('rrui-creator-filtered-out', Boolean(protonOnlyFail || textFail));
+      card.classList.toggle('rrui-creator-filtered-out', Boolean(protonOnlyFail || assetOnlyFail || textFail));
     });
 
     const sorted = [...cards].sort((a, b) => {
@@ -2344,13 +2702,14 @@
     return '';
   }
 
-  function buildMetaBadges(badgeRow, meta, fallbackProtonCount = 0) {
+  function buildMetaBadges(badgeRow, meta, fallbackProtonCount = 0, fallbackAssetMention = false) {
     const protonCount = meta ? (meta.protonUrls ? meta.protonUrls.length : 0) : fallbackProtonCount;
     const upYmd = (meta && meta.uploadDateInfo && meta.uploadDateInfo.ymd) || '';
     const upLabel = (meta && meta.uploadDateInfo && meta.uploadDateInfo.shortLabel) || '';
     const upFull = (meta && meta.uploadDateInfo && meta.uploadDateInfo.full) || '';
     const logDate = (meta && meta.changelogDate) || '';
-    const sig = `${meta ? `${meta.id}|${meta.download}|${upLabel}|${logDate}|${protonCount}|${meta.type}|${meta.haslore}|${meta.hasAsset}|${meta.hasEmotion}|${meta.license}` : `dom-proton:${protonCount}`}`;
+    const assetMention = Boolean((meta && meta.hasAssetMention) || fallbackAssetMention);
+    const sig = `${meta ? `${meta.id}|${meta.download}|${upLabel}|${logDate}|${protonCount}|${assetMention}|${meta.type}|${meta.haslore}|${meta.hasAsset}|${meta.hasEmotion}|${meta.license}` : `dom:${protonCount}:${assetMention}`}`;
 
     if (badgeRow.dataset.rruiSig === sig) return;
     badgeRow.dataset.rruiSig = sig;
@@ -2361,6 +2720,13 @@
         protonCount > 1 ? `🌩️ Proton 盘 ×${protonCount}` : '🌩️ 含 Proton 盘',
         'rrui-badge--proton',
         '简介中包含 drive.proton.me 外置资产模块链接'
+      ));
+    }
+    if (assetMention) {
+      badgeRow.append(makeBadge(
+        '🎨 含Asset/에셋',
+        'rrui-badge--asset-ext',
+        '标题或简介包含 asset / assert / 에셋(이) 关键词'
       ));
     }
 
@@ -2559,23 +2925,18 @@
         if (dlB) dlB.hidden = !cardId || Boolean(meta && meta.license === 'private');
       }
 
-      // 3. 作者行右侧一键屏蔽按钮（点击时动态读取当前作者名，兼容原地复用）
-      if (authorSpan && domAuthor && !authorSpan.querySelector('.rrui-mute-author-btn')) {
-        const muteBtn = document.createElement('button');
-        muteBtn.type = 'button';
-        muteBtn.className = 'rrui-mute-author-btn';
-        muteBtn.textContent = '屏蔽';
-        muteBtn.addEventListener('click', (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          const ctx = readLiveCardContext(card);
-          const liveAuthor = (ctx.meta && ctx.meta.authorname) || ctx.domAuthor;
-          if (!liveAuthor) return;
-          if (confirm(`确定在列表中屏蔽作者 "${liveAuthor}" 的作品吗？（可在顶栏 🚫 屏蔽 中随时恢复）`)) {
-            addBlockItem('authors', liveAuthor);
-          }
-        });
-        authorSpan.append(muteBtn);
+      // 3. 封面图片正下方手动标记已下载 + 时间戳（屏蔽作者按钮已收敛至作者个人页）
+      if (imgBox && cardId) {
+        const cardPath = `/character/${cardId}`;
+        syncImgDownloadedStrip(imgBox, cardPath, {
+          author: (meta && meta.authorname) || domAuthor || '',
+          descDigest: (meta && meta.desc) || '',
+          download: (meta && meta.download) || '',
+          image: (img && (img.currentSrc || img.src)) || '',
+          path: cardPath,
+          title: domTitle || (meta && meta.name) || cardId,
+          type: (meta && meta.type) || 'character',
+        }, false);
       }
 
       const contentCol = heading && heading.parentElement;
@@ -2584,18 +2945,19 @@
 
       const fullDescText = (meta && meta.desc) || (descP && descP.textContent) || '';
       const fallbackProtonUrls = meta ? (meta.protonUrls || []) : extractProtonUrls(fullDescText);
+      const fallbackAssetMention = ASSET_MENTION_RE.test(`${domTitle || ''} ${fullDescText}`);
 
       // 4. 元数据徽章（若新卡无元数据则清空旧残留）
       if (contentCol) {
         let badgeRow = contentCol.querySelector(':scope > .rrui-badge-row');
-        if (meta || fallbackProtonUrls.length) {
+        if (meta || fallbackProtonUrls.length || fallbackAssetMention) {
           if (!badgeRow) {
             badgeRow = document.createElement('div');
             badgeRow.className = 'rrui-badge-row';
             if (authorSpan && authorSpan.parentElement === contentCol) authorSpan.insertAdjacentElement('afterend', badgeRow);
             else heading.insertAdjacentElement('afterend', badgeRow);
           }
-          buildMetaBadges(badgeRow, meta, fallbackProtonUrls.length);
+          buildMetaBadges(badgeRow, meta, fallbackProtonUrls.length, fallbackAssetMention);
         } else if (badgeRow) {
           badgeRow.remove();
         }
@@ -2724,27 +3086,168 @@
       pushFmt('json-v3', 'json');
     }
 
-    showToast(`正在下载 ${safeName}...`);
-    for (const c of candidates) {
+    const dateStamp = formatYyMmDd();
+    const ctrl = new AbortController();
+    const ui = showDownloadProgressOverlay(`下载：${safeName}`, '正在连接服务器探测可用格式...', null, () => ctrl.abort());
+
+    for (let i = 0; i < candidates.length; i += 1) {
+      const c = candidates[i];
+      if (ctrl.signal.aborted) {
+        updateDownloadProgressOverlay(ui, `已取消：${safeName}`, '用户手动中止下载', 0, true);
+        return;
+      }
       try {
-        const resp = await fetch(c.url);
+        updateDownloadProgressOverlay(ui, `下载：${safeName}`, `尝试格式 ${c.fmt} (${i + 1}/${candidates.length})...`, null);
+        const resp = await fetch(c.url, { signal: ctrl.signal });
         if (!resp.ok) continue;
-        const blob = await resp.blob();
+
+        const totalBytes = Number(resp.headers.get('content-length') || 0);
+        let blob;
+        if (resp.body && typeof resp.body.getReader === 'function') {
+          const reader = resp.body.getReader();
+          const chunks = [];
+          let received = 0;
+          const startedAt = performance.now();
+          let lastUiTick = 0;
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            chunks.push(value);
+            received += value.byteLength;
+            const now = performance.now();
+            if (now - lastUiTick > 100 || (totalBytes > 0 && received >= totalBytes)) {
+              lastUiTick = now;
+              const elapsedSec = Math.max(0.1, (now - startedAt) / 1000);
+              const speedMb = (received / 1048576 / elapsedSec).toFixed(2);
+              const recMb = (received / 1048576).toFixed(2);
+              if (totalBytes > 0) {
+                const totMb = (totalBytes / 1048576).toFixed(2);
+                const pct = Math.min(100, Math.round((received / totalBytes) * 100));
+                updateDownloadProgressOverlay(ui, `下载：${safeName}`, `${c.fmt} · ${recMb} / ${totMb} MB (${pct}%) · ${speedMb} MB/s`, pct / 100);
+              } else {
+                updateDownloadProgressOverlay(ui, `下载：${safeName}`, `${c.fmt} · 已接收 ${recMb} MB · ${speedMb} MB/s`, null);
+              }
+            }
+          }
+          blob = new Blob(chunks, { type: resp.headers.get('content-type') || 'application/octet-stream' });
+        } else {
+          blob = await resp.blob();
+        }
+
+        const outFilename = `${safeName}_${dateStamp}.${c.ext}`;
         const a = document.createElement('a');
         a.href = URL.createObjectURL(blob);
-        a.download = `${safeName}.${c.ext}`;
+        a.download = outFilename;
         document.body.append(a);
         a.click();
         a.remove();
         setTimeout(() => URL.revokeObjectURL(a.href), 1500);
-        window.dispatchEvent(new CustomEvent('rrw:mark-downloaded', { detail: { path: `/character/${cardId}` } }));
-        showToast(`已开始保存 ${safeName}.${c.ext}`);
+
+        const cardPath = `/character/${cardId}`;
+        const nowIso = new Date().toISOString();
+        writeLocalDownloadMark(cardPath, nowIso);
+        window.dispatchEvent(new CustomEvent('rrw:mark-downloaded', {
+          detail: {
+            author: (meta && meta.authorname) || '',
+            autoAdd: true,
+            descDigest: (meta && meta.desc) || '',
+            download: (meta && meta.download) || '',
+            downloadedAt: nowIso,
+            path: cardPath,
+            title: rawTitle || (meta && meta.name) || cardId,
+            type: (meta && meta.type) || type || 'character',
+          },
+        }));
+        updateDownloadProgressOverlay(ui, `下载完成：${outFilename}`, `格式 ${c.fmt} · ${(blob.size / 1048576).toFixed(2)} MB · 已自动标已下并入单`, 1, true);
+        scheduleEnhancements();
         return;
-      } catch (_) {
-        // Try next candidate
+      } catch (err) {
+        if (ctrl.signal.aborted) {
+          updateDownloadProgressOverlay(ui, `已取消：${safeName}`, '用户手动中止下载', 0, true);
+          return;
+        }
       }
     }
-    showToast('直接下载失败，请点进详情页查看协议或格式限制');
+    updateDownloadProgressOverlay(ui, `下载失败：${safeName}`, '所有格式均不可直下，请点进详情页查看协议或格式限制', 0, true);
+  }
+
+  let dlProgressPop = null;
+  let dlProgressHideTimer = null;
+
+  function showDownloadProgressOverlay(titleText, metaText, ratio, onCancel) {
+    if (dlProgressHideTimer) {
+      clearTimeout(dlProgressHideTimer);
+      dlProgressHideTimer = null;
+    }
+    if (!dlProgressPop || !dlProgressPop.isConnected) {
+      dlProgressPop = document.createElement('div');
+      dlProgressPop.className = 'rrui-dl-progress-pop';
+      dlProgressPop.setAttribute('role', 'region');
+      dlProgressPop.setAttribute('aria-label', '下载进度');
+      if (Object.hasOwn(HTMLElement.prototype, 'popover')) {
+        dlProgressPop.setAttribute('popover', 'manual');
+      }
+      document.body.append(dlProgressPop);
+    }
+    dlProgressPop.innerHTML = '';
+
+    const head = document.createElement('div');
+    head.className = 'rrui-dl-progress-head';
+    const titleEl = document.createElement('div');
+    titleEl.className = 'rrui-dl-progress-title';
+    titleEl.textContent = titleText;
+    head.append(titleEl);
+
+    const bar = document.createElement('progress');
+    bar.className = 'rrui-dl-progress-bar';
+    bar.max = 1;
+    if (typeof ratio === 'number') bar.value = ratio;
+    else bar.removeAttribute('value');
+
+    const metaEl = document.createElement('div');
+    metaEl.className = 'rrui-dl-progress-meta';
+    metaEl.textContent = metaText;
+
+    const actions = document.createElement('div');
+    actions.className = 'rrui-dl-progress-actions';
+    if (typeof onCancel === 'function') {
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.textContent = '取消';
+      cancelBtn.addEventListener('click', () => onCancel());
+      actions.append(cancelBtn);
+    }
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.textContent = '关闭';
+    closeBtn.addEventListener('click', () => hideDownloadProgressOverlay());
+    actions.append(closeBtn);
+
+    dlProgressPop.append(head, bar, metaEl, actions);
+    dlProgressPop.hidden = false;
+    if (typeof dlProgressPop.showPopover === 'function') {
+      try { dlProgressPop.showPopover(); } catch (_) {}
+    }
+    return { bar, metaEl, titleEl };
+  }
+
+  function updateDownloadProgressOverlay(ui, titleText, metaText, ratio, autoHide = false) {
+    if (!ui) return;
+    ui.titleEl.textContent = titleText;
+    ui.metaEl.textContent = metaText;
+    if (typeof ratio === 'number') ui.bar.value = Math.max(0, Math.min(1, ratio));
+    else ui.bar.removeAttribute('value');
+    if (autoHide) {
+      dlProgressHideTimer = setTimeout(() => hideDownloadProgressOverlay(), 4500);
+    }
+  }
+
+  function hideDownloadProgressOverlay() {
+    if (!dlProgressPop) return;
+    if (typeof dlProgressPop.hidePopover === 'function') {
+      try { dlProgressPop.hidePopover(); } catch (_) {}
+    }
+    dlProgressPop.hidden = true;
   }
 
   /* ==========================================================================
@@ -2841,33 +3344,35 @@
         });
       }
 
+      const heroWrap = heroImg && heroImg.parentElement;
+      const detailTitleEl = topCard.querySelector('h1');
       const creatorLink = topCard.querySelector('a[href^="/creator/"]');
-      const authorRow = (creatorLink && creatorLink.parentElement) || topCard.querySelector('h1');
-      if (creatorLink && !creatorLink.parentElement.querySelector('.rrui-mute-author-btn')) {
-        const muteBtn = document.createElement('button');
-        muteBtn.type = 'button';
-        muteBtn.className = 'rrui-mute-author-btn';
-        muteBtn.textContent = '屏蔽此作者';
-        muteBtn.addEventListener('click', () => {
-          const liveLink = topCard.querySelector('a[href^="/creator/"]');
-          const authorName = ((liveLink && liveLink.textContent) || '').replace(/^By\s+/i, '').trim();
-          if (authorName && confirm(`确定在列表中屏蔽作者 "${authorName}" 吗？`)) {
-            addBlockItem('authors', authorName);
-          }
-        });
-        creatorLink.insertAdjacentElement('afterend', muteBtn);
+      const authorRow = (creatorLink && creatorLink.parentElement) || detailTitleEl;
+      const prose = topCard.querySelector('.prose');
+      const proseText = (prose && prose.textContent) || '';
+
+      if (heroWrap && detailPath) {
+        syncImgDownloadedStrip(heroWrap, detailPath, {
+          author: ((creatorLink && creatorLink.textContent) || '').replace(/^By\s+/i, '').trim(),
+          descDigest: proseText.slice(0, 260),
+          download: (meta && meta.download) || '',
+          image: (heroImg && (heroImg.currentSrc || heroImg.src)) || '',
+          path: detailPath,
+          title: (detailTitleEl && detailTitleEl.textContent.trim()) || (meta && meta.name) || cardId,
+          type: (meta && meta.type) || 'character',
+        }, true);
       }
 
-      const prose = topCard.querySelector('.prose');
-      const domProtonUrls = extractProtonUrls((prose && prose.textContent) || '');
-      if (authorRow && (meta || domProtonUrls.length)) {
+      const domProtonUrls = extractProtonUrls(proseText);
+      const domAssetMention = ASSET_MENTION_RE.test(`${(detailTitleEl && detailTitleEl.textContent) || ''} ${proseText}`);
+      if (authorRow && (meta || domProtonUrls.length || domAssetMention)) {
         let badgeRow = authorRow.parentElement.querySelector(':scope > .rrui-badge-row');
         if (!badgeRow) {
           badgeRow = document.createElement('div');
           badgeRow.className = 'rrui-badge-row';
           authorRow.insertAdjacentElement('afterend', badgeRow);
         }
-        buildMetaBadges(badgeRow, meta, domProtonUrls.length);
+        buildMetaBadges(badgeRow, meta, domProtonUrls.length, domAssetMention);
       }
 
       if (prose && prose.parentElement) {
@@ -3536,3 +4041,11 @@
     });
   }
 })();
+当前显示realm-risuai-ui-plus.user.js。
+
+
+
+
+
+
+
