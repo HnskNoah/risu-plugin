@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RisuRealm Wishlist
 // @namespace    https://realm.risuai.net/
-// @version      2.5.0
+// @version      2.5.1
 // @license      MIT
 // @description  给 RisuRealm 添加跨标签页原子同步心愿单（PC默认瀑布流+手机折叠顶栏）：关注作者与新卡检测、手动/批量自定义Tag、图片下方手动标记已下载时间戳（下载/标记自动入单）、原生流式进度条可观测性、文件名自动追加 _yy_mm_dd、防封号串行分卷ZIP与多格式导入导出。
 // @description:en RisuRealm Wishlist (Desktop & Mobile): atomic multi-tab sync, multi-sort (author/downloads/title/date), 1-click Date+Title+URL export, smart multi-format import/export, anti-ban paced queue & zero-OOM large CharX volume ZIP packer, Proton Drive badge & update checker.
@@ -899,24 +899,86 @@
         width: 44px;
       }
     }
-    /* v2.5.0: PC 端默认瀑布流布局（仅 >640px 生效，手机端保持原有单列列表） */
+    /* v2.5.1: PC 端全屏设计 + 极简顶栏 + 默认多列瀑布流（仅 >640px 生效，手机端保持原有单列列表） */
     @media (min-width: 641px) {
-      .rrw-dialog.is-desktop-masonry {
-        width: min(1160px, calc(100vw - 32px));
+      dialog.rrw-dialog {
+        border: 0;
+        border-radius: 0;
+        height: 100dvh;
+        inset: 0;
+        margin: 0;
+        max-height: 100dvh;
+        max-width: 100vw;
+        padding: 10px 16px;
+        width: 100vw;
+      }
+
+      .rrw-panel-header {
+        margin-bottom: 6px;
+      }
+
+      .rrw-header-main {
+        flex-wrap: nowrap;
+        gap: 10px;
+      }
+
+      .rrw-header-search-slot {
+        flex: 1 1 240px;
+        max-width: 420px;
+        min-width: 140px;
+      }
+
+      .rrw-header-search-slot .rrw-search-input {
+        min-block-size: 30px;
+        padding: 3px 10px;
+        width: 100%;
+      }
+
+      .rrw-layout-seg {
+        background: rgba(30, 41, 59, 0.9);
+        border: 1px solid rgba(148, 163, 184, 0.35);
+        border-radius: 999px;
+        display: inline-flex;
+        gap: 2px;
+        padding: 2px;
+      }
+
+      .rrw-layout-seg button {
+        border: 0 !important;
+        border-radius: 999px !important;
+        font-size: 12px !important;
+        min-block-size: 26px !important;
+        padding: 2px 10px !important;
+      }
+
+      .rrw-layout-seg button[aria-pressed="true"] {
+        background: #2563eb !important;
+        color: #fff !important;
+      }
+
+      .rrw-desktop-quickbar {
+        align-items: center;
+        display: flex;
+        flex-shrink: 0;
+        flex-wrap: wrap;
+        gap: 6px 10px;
+        justify-content: space-between;
+        margin-bottom: 6px;
       }
 
       .rrw-list.is-masonry {
-        column-gap: 12px;
-        columns: 3 275px;
+        column-gap: 14px;
+        columns: 260px;
         display: block;
+        padding: 2px 2px 16px;
       }
 
       @supports (grid-template-rows: masonry) {
         .rrw-list.is-masonry {
           columns: auto;
           display: grid;
-          gap: 12px;
-          grid-template-columns: repeat(auto-fill, minmax(275px, 1fr));
+          gap: 14px;
+          grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
           grid-template-rows: masonry;
         }
       }
@@ -1188,6 +1250,45 @@
         width: 46px;
       }
     }
+    .rrw-item-thumb-link {
+      border-radius: 8px;
+      cursor: pointer;
+      display: block;
+      line-height: 0;
+      overflow: hidden;
+      text-decoration: none;
+      width: 100%;
+    }
+
+    .rrw-item-thumb-link:hover .rrw-item-thumb {
+      filter: brightness(1.06);
+    }
+
+    .rrw-page-dl-strip {
+      display: flex;
+      justify-content: center;
+      margin-top: 4px;
+      width: 100%;
+      z-index: 6;
+    }
+
+    .rrw-page-dl-btn {
+      appearance: none;
+      background: rgba(15, 23, 42, 0.84);
+      border: 1px solid rgba(148, 163, 184, 0.45);
+      border-radius: 6px;
+      color: #e2e8f0;
+      cursor: pointer;
+      font: 600 11px/1.2 system-ui, -apple-system, sans-serif;
+      padding: 3px 8px;
+      white-space: nowrap;
+    }
+
+    .rrw-page-dl-btn[aria-pressed="true"] {
+      background: rgba(16, 185, 129, 0.25);
+      border-color: rgba(52, 211, 153, 0.75);
+      color: #6ee7b7;
+    }
   `;
 
   addStyle(css);
@@ -1201,6 +1302,7 @@
   let tagExpanded = false;
   let ioDrawerOpen = false;
   let mobileControlsExpanded = false;
+  let desktopControlsExpanded = false;
   let importMergeMode = 'merge'; // 'merge' | 'replace'
   let pasteImportDraft = '';
   let searchQuery = '';
@@ -1231,6 +1333,8 @@
   let controlsFoldNode;
   let controlsActionsNode;
   let controlsFilterSlot;
+  let desktopQuickBarNode;
+  let headerSearchSlot;
   let searchInputNode;
   let detailButton;
   let observerScheduled = false;
@@ -2437,6 +2541,48 @@
     });
   }
 
+
+  function syncFallbackPageDlStrip(container, anchorImg, path, meta) {
+    if ((!container && !anchorImg) || !path) return;
+    // 若 ui-plus 已在同一卡片/详情区渲染了已入库条，则移除兜底条避免重复
+    if (container && (container.querySelector('.rrui-img-dl-strip, .rrui-detail-dl-strip'))) {
+      container.querySelectorAll('.rrw-page-dl-strip').forEach((el) => el.remove());
+      return;
+    }
+    const item = state.items[path];
+    const ts = item && item.downloadedAt ? item.downloadedAt : '';
+    const parent = (anchorImg && anchorImg.parentElement) || container;
+    if (!parent) return;
+    let strip = parent.querySelector(':scope > .rrw-page-dl-strip');
+    if (!strip) {
+      strip = document.createElement('div');
+      strip.className = 'rrw-page-dl-strip';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'rrw-page-dl-btn';
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const curPath = strip.dataset.rrwPath || path;
+        const curDone = Boolean(state.items[curPath] && state.items[curPath].downloadedAt);
+        setItemDownloadedState(curPath, !curDone, strip._rrwMeta || meta || {});
+      });
+      strip.append(btn);
+      if (anchorImg) anchorImg.insertAdjacentElement('afterend', strip);
+      else container.append(strip);
+    }
+    strip.dataset.rrwPath = path;
+    strip._rrwMeta = meta;
+    const btn = strip.querySelector('.rrw-page-dl-btn');
+    if (btn) {
+      btn.setAttribute('aria-pressed', String(Boolean(ts)));
+      btn.textContent = ts ? `✓ 已入库 ${formatYyMmDd(ts)}` : '☐ 标已入库';
+      btn.title = ts
+        ? `已入库/已下载时间：${formatFullDateTime(ts)}（点击取消标记）`
+        : '手动标记为已入库/已下载（将自动加入心愿单并记录时间）';
+    }
+  }
+
   function updateCard(card) {
     const path = canonicalPath(card.getAttribute('href') || card.href);
     const savedItem = state.items[path];
@@ -2446,6 +2592,10 @@
     card.dataset.rrwSaved = saved ? '1' : '0';
     const liveMeta = extractMeta(card);
     if (saved) maybeEnrichSavedMeta(liveMeta);
+    if (path && DETAIL_PATH_RE.test(path)) {
+      const cardImg = card.querySelector('img');
+      syncFallbackPageDlStrip(card, cardImg, path, liveMeta);
+    }
 
     if (heart) {
       const symbol = saved ? '♥' : '♡';
@@ -2459,7 +2609,8 @@
     const imgBox = card.querySelector('div.relative') || card;
     const hasProtonHere = Boolean(liveMeta.hasProton || (savedItem && savedItem.hasProton));
     const showStandaloneProton = hasProtonHere && !(window.__RisuRealmUiPlusV22 || (pageWin && pageWin.__RisuRealmUiPlusV22));
-    const showSaveState = Boolean(savedItem && (savedItem.hasUpdate || savedItem.downloadedAt));
+    // 已入库/已下载状态已统一收敛至封面图正下方的单一可点击时间条，角标仅保留“✨ 有更新”避免冗余
+    const showSaveState = Boolean(savedItem && savedItem.hasUpdate);
 
     let cornerWrap = imgBox.querySelector('.rrw-card-corner-badges');
     if (showSaveState || showStandaloneProton) {
@@ -2471,8 +2622,8 @@
       cornerWrap.innerHTML = '';
       if (showSaveState) {
         const pill = document.createElement('span');
-        pill.className = `rrw-card-state-pill ${savedItem.hasUpdate ? 'rrw-card-state-pill--update' : 'rrw-card-state-pill--done'}`;
-        pill.textContent = savedItem.hasUpdate ? '✨ 有更新' : '✓ 已入库';
+        pill.className = 'rrw-card-state-pill rrw-card-state-pill--update';
+        pill.textContent = '✨ 有更新';
         cornerWrap.append(pill);
       }
       if (showStandaloneProton) {
@@ -2619,8 +2770,13 @@
     if (detailButton.parentElement !== container) container.append(detailButton);
     updateDetailButton();
 
+    const pageMeta = extractCurrentPageMeta();
     if (state.items[path]) {
-      maybeEnrichSavedMeta(extractCurrentPageMeta());
+      maybeEnrichSavedMeta(pageMeta);
+    }
+    const heroImg = container.querySelector('img');
+    if (heroImg) {
+      syncFallbackPageDlStrip(container, heroImg, path, pageMeta);
     }
   }
 
@@ -3217,10 +3373,15 @@
     const title = document.createElement('h1');
     title.id = 'rrw-dialog-title';
     title.className = 'rrw-panel-title';
+    headerSearchSlot = document.createElement('div');
+    headerSearchSlot.className = 'rrw-header-search-slot';
     const headerQuick = document.createElement('div');
     headerQuick.className = 'rrw-header-quick';
-    headerMain.append(title, headerQuick);
+    headerMain.append(title, headerSearchSlot, headerQuick);
     header.append(headerMain);
+
+    desktopQuickBarNode = document.createElement('div');
+    desktopQuickBarNode.className = 'rrw-desktop-quickbar';
 
     controlsFoldNode = document.createElement('details');
     controlsFoldNode.className = 'rrw-controls-fold';
@@ -3278,7 +3439,7 @@
     dialogStatusNode.setAttribute('aria-live', 'polite');
     dialogStatusNode.hidden = true;
 
-    dialog.append(header, controlsFoldNode, dialogContent, dialogProgressNode, dialogStatusNode);
+    dialog.append(header, desktopQuickBarNode, controlsFoldNode, dialogContent, dialogProgressNode, dialogStatusNode);
     document.body.append(dialog);
     return dialog;
   }
@@ -3399,28 +3560,39 @@
         headerQuick.append(stopQuickBtn);
       }
 
-      if (compact && !ioDrawerOpen) {
-        const activeFilterMarks = (panelFilter !== 'all' ? 1 : 0) + (searchQuery.trim() ? 1 : 0) + selectedTags.size;
-        const foldLabel = mobileControlsExpanded
-          ? '▲ 收起工具'
-          : (activeFilterMarks > 0 ? `⚙ 筛选(${activeFilterMarks})` : '⚙ 筛选/工具');
-        const foldBtn = actionBtn(foldLabel, () => {
-          mobileControlsExpanded = !mobileControlsExpanded;
+      if (!compact && !ioDrawerOpen && panelFilter !== 'authors') {
+        const seg = document.createElement('div');
+        seg.className = 'rrw-layout-seg';
+        seg.setAttribute('role', 'group');
+        seg.setAttribute('aria-label', '桌面端布局切换');
+        const masonryBtn = actionBtn('⊞ 瀑布流', () => {
+          writeDesktopLayoutMode('masonry');
           renderPanelBody();
         });
-        foldBtn.setAttribute('aria-expanded', String(mobileControlsExpanded));
-        foldBtn.setAttribute('aria-pressed', String(mobileControlsExpanded || activeFilterMarks > 0));
-        headerQuick.append(foldBtn);
+        masonryBtn.setAttribute('aria-pressed', String(desktopLayoutMode === 'masonry'));
+        const listBtn = actionBtn('☰ 列表', () => {
+          writeDesktopLayoutMode('list');
+          renderPanelBody();
+        });
+        listBtn.setAttribute('aria-pressed', String(desktopLayoutMode === 'list'));
+        seg.append(masonryBtn, listBtn);
+        headerQuick.append(seg);
       }
 
-      if (!compact && !ioDrawerOpen && panelFilter !== 'authors') {
-        const layoutBtn = actionBtn(desktopLayoutMode === 'masonry' ? '⊞ 瀑布流' : '☰ 列表', () => {
-          writeDesktopLayoutMode(desktopLayoutMode === 'masonry' ? 'list' : 'masonry');
+      if (!ioDrawerOpen) {
+        const expanded = compact ? mobileControlsExpanded : desktopControlsExpanded;
+        const activeFilterMarks = (panelFilter !== 'all' ? 1 : 0) + (searchQuery.trim() ? 1 : 0) + selectedTags.size;
+        const foldLabel = expanded
+          ? '▲ 收起工具'
+          : (compact ? (activeFilterMarks > 0 ? `⚙ 筛选(${activeFilterMarks})` : '⚙ 筛选/工具') : '⚙ 工具/排序');
+        const foldBtn = actionBtn(foldLabel, () => {
+          if (compact) mobileControlsExpanded = !mobileControlsExpanded;
+          else desktopControlsExpanded = !desktopControlsExpanded;
           renderPanelBody();
         });
-        layoutBtn.setAttribute('aria-pressed', String(desktopLayoutMode === 'masonry'));
-        layoutBtn.title = '切换桌面端瀑布流 / 列表布局（手机端保持单列不变）';
-        headerQuick.append(layoutBtn);
+        foldBtn.setAttribute('aria-expanded', String(expanded));
+        foldBtn.setAttribute('aria-pressed', String(expanded || (compact && activeFilterMarks > 0)));
+        headerQuick.append(foldBtn);
       }
 
       const ioDrawerBtn = actionBtn(ioDrawerOpen ? '← 返回列表' : '⇄ 导入/更多', () => {
@@ -3438,7 +3610,7 @@
 
     if (controlsFoldNode) {
       controlsFoldNode.hidden = ioDrawerOpen;
-      controlsFoldNode.open = !ioDrawerOpen && (!compact || mobileControlsExpanded);
+      controlsFoldNode.open = !ioDrawerOpen && (compact ? mobileControlsExpanded : desktopControlsExpanded);
     }
 
     if (controlsActionsNode && !ioDrawerOpen) {
@@ -3484,7 +3656,59 @@
     }
 
     const searchRow = dialog.querySelector('.rrw-search-row');
-    if (searchRow) searchRow.hidden = ioDrawerOpen || panelFilter === 'authors' || sortedAllItems.length === 0;
+    const showSearch = !ioDrawerOpen && panelFilter !== 'authors' && sortedAllItems.length > 0;
+    if (headerSearchSlot && searchInputNode) {
+      headerSearchSlot.hidden = compact || !showSearch;
+      if (!compact && showSearch) {
+        if (searchInputNode.parentElement !== headerSearchSlot) headerSearchSlot.append(searchInputNode);
+      } else if (searchRow && searchInputNode.parentElement !== searchRow) {
+        searchRow.append(searchInputNode);
+      }
+    }
+    if (searchRow) searchRow.hidden = !compact || !showSearch;
+
+    if (desktopQuickBarNode) {
+      desktopQuickBarNode.innerHTML = '';
+      desktopQuickBarNode.hidden = compact || ioDrawerOpen || (sortedAllItems.length === 0 && Object.keys(followedAuthors).length === 0 && panelFilter !== 'authors');
+      if (!desktopQuickBarNode.hidden) {
+        const tabs = document.createElement('div');
+        tabs.className = 'rrw-tabs';
+        tabs.append(
+          createWishlistTab('all', `全部 (${sortedAllItems.length})`),
+          createWishlistTab('character', `角色 (${characterItems.length})`),
+          createWishlistTab('preset', `预设 (${presetItems.length})`),
+          createWishlistTab('module', `模块 (${moduleItems.length})`),
+          createWishlistTab('proton', `🌩️Proton (${protonItems.length})`)
+        );
+        if (updatedItems.length > 0 || panelFilter === 'updated') {
+          tabs.append(createWishlistTab('updated', `✨更新 (${updatedItems.length})`));
+        }
+        tabs.append(createWishlistTab('authors', `⭐关注作者 (${Object.keys(followedAuthors).length})`));
+        desktopQuickBarNode.append(tabs);
+
+        if (panelFilter !== 'authors') {
+          const rightQuick = document.createElement('div');
+          rightQuick.className = 'rrw-selectbar';
+          const tagToggleBtn = actionBtn(selectedTags.size ? `Tag (${selectedTags.size})` : 'Tag 筛选', () => {
+            tagExpanded = !tagExpanded;
+            if (tagExpanded) desktopControlsExpanded = true;
+            renderPanelBody();
+          });
+          tagToggleBtn.setAttribute('aria-pressed', String(tagExpanded || selectedTags.size > 0));
+          const batchTagQuickBtn = actionBtn(selectedCount ? `🏷️ 批量Tag(${selectedCount})` : '🏷️ 批量Tag', () => {
+            batchTagPanelOpen = !batchTagPanelOpen;
+            if (batchTagPanelOpen) desktopControlsExpanded = true;
+            renderPanelBody();
+          });
+          batchTagQuickBtn.setAttribute('aria-pressed', String(batchTagPanelOpen));
+          const cnt = document.createElement('span');
+          cnt.className = 'rrw-selected-count';
+          cnt.textContent = `显示 ${activeItems.length} · 已选 ${selectedCount}`;
+          rightQuick.append(tagToggleBtn, batchTagQuickBtn, cnt);
+          desktopQuickBarNode.append(rightQuick);
+        }
+      }
+    }
 
     if (controlsFilterSlot) {
       controlsFilterSlot.innerHTML = '';
@@ -3498,7 +3722,8 @@
           updatedItems,
           tabItems,
           activeItems,
-          selectedCount
+          selectedCount,
+          !compact
         ));
       }
     }
@@ -3839,7 +4064,7 @@
     renderPanelBody();
   }
 
-  function createFilterBar(allItems, characterItems, presetItems, moduleItems, protonItems, updatedItems, tabItems, activeItems, selectedCount) {
+  function createFilterBar(allItems, characterItems, presetItems, moduleItems, protonItems, updatedItems, tabItems, activeItems, selectedCount, hideTabs) {
     const bar = document.createElement('div');
     bar.className = 'rrw-filterbar';
 
@@ -3856,7 +4081,7 @@
       tabs.append(createWishlistTab('updated', `✨更新 (${updatedItems.length})`));
     }
     tabs.append(createWishlistTab('authors', `⭐关注作者 (${Object.keys(followedAuthors).length})`));
-    bar.append(tabs);
+    if (!hideTabs) bar.append(tabs);
     if (panelFilter === 'authors') return bar;
 
     // 多维排序栏（点击当前激活项自动翻转 ↑ / ↓ 正逆序）
@@ -4061,34 +4286,42 @@
     });
     checkLabel.append(checkbox);
 
+    const itemHref = item.url || new URL(item.path, baseOrigin()).href;
     const thumbCol = document.createElement('div');
     thumbCol.className = 'rrw-thumb-col';
+    const thumbLink = document.createElement('a');
+    thumbLink.className = 'rrw-item-thumb-link';
+    thumbLink.href = itemHref;
+    thumbLink.target = '_blank';
+    thumbLink.rel = 'noopener noreferrer';
+    thumbLink.title = `打开 ${item.title || item.path}`;
     if (item.image) {
       const img = document.createElement('img');
       img.className = 'rrw-item-thumb';
-      img.alt = '';
+      img.alt = item.title || '';
       img.decoding = 'async';
       img.width = 54;
       img.height = 54;
       img.src = item.image;
-      thumbCol.append(img);
+      thumbLink.append(img);
     } else {
       const placeholder = document.createElement('div');
       placeholder.className = 'rrw-item-thumb-placeholder';
       placeholder.setAttribute('aria-hidden', 'true');
       placeholder.textContent = wishlistGroupLabel(item);
-      thumbCol.append(placeholder);
+      thumbLink.append(placeholder);
     }
+    thumbCol.append(thumbLink);
 
     const dlToggleBtn = document.createElement('button');
     dlToggleBtn.type = 'button';
     dlToggleBtn.className = 'rrw-thumb-dl-btn';
     const isDl = Boolean(item.downloadedAt);
     dlToggleBtn.setAttribute('aria-pressed', String(isDl));
-    dlToggleBtn.textContent = isDl ? `✓ ${formatYyMmDd(item.downloadedAt)}` : '☐ 标已下';
+    dlToggleBtn.textContent = isDl ? `✓ 已入库 ${formatYyMmDd(item.downloadedAt)}` : '☐ 标已入库';
     dlToggleBtn.title = isDl
-      ? `已下载（标记时间：${formatFullDateTime(item.downloadedAt)}），点击取消标记`
-      : '手动标记为已下载并记录时间戳';
+      ? `已入库/已下载（标记时间：${formatFullDateTime(item.downloadedAt)}），点击取消标记`
+      : '手动标记为已入库/已下载并记录时间戳';
     dlToggleBtn.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
@@ -4224,7 +4457,13 @@
     remove.title = '移除';
     remove.setAttribute('aria-label', `移除 ${item.title || item.path}`);
 
-    rowActions.append(noteBtn, remove);
+    const singleDlBtn = actionBtn('⬇', () => downloadSingleItem(item));
+    singleDlBtn.className = 'rrw-icon-btn rrw-single-dl-btn';
+    singleDlBtn.disabled = isDownloading || checkingUpdates || checkingAuthors;
+    singleDlBtn.title = '直接下载此卡（带实时进度条与 _yy_mm_dd 时间戳）';
+    singleDlBtn.setAttribute('aria-label', `下载 ${item.title || item.path}`);
+
+    rowActions.append(singleDlBtn, noteBtn, remove);
     row.append(checkLabel, mediaNode, mainCol, rowActions);
 
     if (editingNotePath === item.path) {
@@ -5033,6 +5272,43 @@
       statusText = `ZIP 完成：成功保存 ${succeededPaths.length} 个${volDesc}${directDesc}，失败 ${failed.length} 个。`;
     } else {
       statusText = `ZIP 打包完成：全部 ${succeededPaths.length} 个项目已保存${volDesc}${directDesc}。`;
+    }
+    renderPanelBody();
+  }
+
+
+  async function downloadSingleItem(item) {
+    if (!item || isDownloading || checkingUpdates || checkingAuthors) return;
+    const abortCtrl = new AbortController();
+    activeTaskAbort = abortCtrl;
+    isDownloading = true;
+    statusText = `正在下载：${item.title || item.path}`;
+    setDownloadProgress(`准备下载 ${item.title || item.path}`, '连接中...', null);
+    renderPanelBody();
+
+    const res = await fetchBestCandidateBlob(item, abortCtrl.signal, (waitSec, code) => {
+      statusText = `⚠️ 触发服务器限流 (${code})，暂停 ${waitSec}s 后重试...`;
+      setDownloadProgress(`限流退避 (${code})`, `等待 ${waitSec}s`, null);
+      renderPanelBody();
+    }, (prog) => {
+      const sizeStr = prog.total > 0 ? `${formatBytes(prog.loaded)} / ${formatBytes(prog.total)} (${prog.pct}%)` : formatBytes(prog.loaded);
+      const speedStr = `${formatBytes(prog.speedBps)}/s`;
+      setDownloadProgress(`${prog.name} (${prog.format || 'card'})`, `${sizeStr} · ${speedStr}`, prog.pct);
+    });
+
+    const wasAborted = abortCtrl.signal.aborted;
+    isDownloading = false;
+    activeTaskAbort = null;
+    clearDownloadProgress();
+
+    if (res.blob && !wasAborted) {
+      triggerDownload(res.blob, res.name);
+      markItemsDownloaded([item.path]);
+      statusText = `已下载：${res.name}`;
+    } else if (wasAborted) {
+      statusText = '已取消下载。';
+    } else {
+      statusText = `下载失败：${item.title || item.path} (${res.error || '未知错误'})`;
     }
     renderPanelBody();
   }
