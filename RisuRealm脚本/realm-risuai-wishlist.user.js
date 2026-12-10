@@ -1,11 +1,13 @@
+
+若要退出全屏模式，请按 Esc 键
 // ==UserScript==
 // @name         RisuRealm Wishlist
 // @namespace    https://realm.risuai.net/
-// @version      2.4.0
+// @version      2.5.0
 // @license      MIT
-// @description  给 RisuRealm 添加跨标签页原子同步心愿单（桌面+手机双端适配）：多维排序（作者/下载量/字母/日期）、一键导出“日期+标题+网址”清单、多格式智能导入导出、防封号串行限速与大体积 CharX 零爆内存流式分卷打包、Proton Drive 外链标注与追更检测。
+// @description  给 RisuRealm 添加跨标签页原子同步心愿单（PC默认瀑布流+手机折叠顶栏）：关注作者与新卡检测、手动/批量自定义Tag、图片下方手动标记已下载时间戳（下载/标记自动入单）、原生流式进度条可观测性、文件名自动追加 _yy_mm_dd、防封号串行分卷ZIP与多格式导入导出。
 // @description:en RisuRealm Wishlist (Desktop & Mobile): atomic multi-tab sync, multi-sort (author/downloads/title/date), 1-click Date+Title+URL export, smart multi-format import/export, anti-ban paced queue & zero-OOM large CharX volume ZIP packer, Proton Drive badge & update checker.
-// @description:zh-CN 给 RisuRealm 添加跨标签页原子同步心愿单（桌面+手机双端适配）：多维排序（作者/下载量/字母/日期）、一键导出“日期+标题+网址”清单、多格式智能导入导出、防封号串行限速与大体积 CharX 零爆内存流式分卷打包、Proton Drive 外链标注与追更检测。
+// @description:zh-CN 给 RisuRealm 添加跨标签页原子同步心愿单（PC默认瀑布流+手机折叠顶栏）：关注作者与新卡检测、手动/批量自定义Tag、图片下方手动标记已下载时间戳（下载/标记自动入单）、原生流式进度条可观测性、文件名自动追加 _yy_mm_dd、防封号串行分卷ZIP与多格式导入导出。
 // @description:ko RisuRealm 위시리스트 (PC/모바일 대응): 멀티 탭 원자적 동기화, 다중 정렬(작가/다운로드수/제목/날짜), 날짜+제목+URL 원클릭 내보내기, 스마트 가져오기/내보내기, 차단 방지 순차 다운로드 및 대용량 CharX 분할 ZIP 패키징, Proton Drive 배지.
 // @description:ja RisuRealm ウィッシュリスト（PC・スマホ対応）：複数タブ原子同期、多軸ソート（作者・DL数・タイトル順・日付）、日付+タイトル+URLワンクリック出力、多形式インポート/エクスポート、BAN防止間隔制御＆大容量CharX省メモリ分割ZIP保存、Proton Drive 強調表示。
 // @match        https://realm.risuai.net/*
@@ -24,6 +26,9 @@
   const STORAGE_KEY = 'rrw:wishlist:v1';
   const NON_COMMERCIAL_KEY = 'rrw:noncommercial:v1';
   const SORT_PREF_KEY = 'rrw:sort:v1';
+  const FOLLOWED_AUTHORS_KEY = 'rrw:followed_authors:v1';
+  const DESKTOP_LAYOUT_KEY = 'rrw:desktop_layout:v1';
+  const DL_MARKS_KEY = 'rrw:dl_marks:v1';
   const BROADCAST_CHANNEL_NAME = 'rrw:sync:v2';
   const LOCK_NAME = 'rrw:wishlist:write-lock';
   const TAB_ID = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
@@ -896,6 +901,295 @@
         width: 44px;
       }
     }
+    /* v2.5.0: PC 端默认瀑布流布局（仅 >640px 生效，手机端保持原有单列列表） */
+    @media (min-width: 641px) {
+      .rrw-dialog.is-desktop-masonry {
+        width: min(1160px, calc(100vw - 32px));
+      }
+
+      .rrw-list.is-masonry {
+        column-gap: 12px;
+        columns: 3 275px;
+        display: block;
+      }
+
+      @supports (grid-template-rows: masonry) {
+        .rrw-list.is-masonry {
+          columns: auto;
+          display: grid;
+          gap: 12px;
+          grid-template-columns: repeat(auto-fill, minmax(275px, 1fr));
+          grid-template-rows: masonry;
+        }
+      }
+
+      .rrw-list.is-masonry .rrw-item {
+        break-inside: avoid;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        margin-bottom: 12px;
+        padding: 10px;
+        position: relative;
+      }
+
+      .rrw-list.is-masonry .rrw-check-label {
+        left: 10px;
+        position: absolute;
+        top: 10px;
+        z-index: 2;
+      }
+
+      .rrw-list.is-masonry .rrw-row-actions {
+        position: absolute;
+        right: 10px;
+        top: 10px;
+        z-index: 2;
+      }
+
+      .rrw-list.is-masonry .rrw-thumb-col {
+        width: 100%;
+      }
+
+      .rrw-list.is-masonry .rrw-item-thumb,
+      .rrw-list.is-masonry .rrw-item-thumb-placeholder {
+        aspect-ratio: 4 / 3;
+        border-radius: 10px;
+        height: auto;
+        max-height: 220px;
+        object-fit: cover;
+        width: 100%;
+      }
+
+      .rrw-list.is-masonry .rrw-thumb-dl-btn {
+        font-size: 11px;
+        padding: 3px 8px;
+        width: 100%;
+      }
+
+      .rrw-list.is-masonry .rrw-note-editor {
+        margin-top: 2px;
+      }
+    }
+
+    /* 图片列 + 图片下方手动“已下载”时间戳按钮 */
+    .rrw-thumb-col {
+      align-items: center;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      min-width: 0;
+    }
+
+    .rrw-thumb-dl-btn {
+      appearance: none;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(148, 163, 184, 0.34);
+      border-radius: 6px;
+      color: #cbd5e1;
+      cursor: pointer;
+      font: 600 10px/1.2 system-ui, -apple-system, sans-serif;
+      max-width: 100%;
+      overflow: hidden;
+      padding: 2px 4px;
+      text-align: center;
+      text-overflow: ellipsis;
+      transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+      white-space: nowrap;
+      width: 62px;
+    }
+
+    .rrw-thumb-dl-btn:hover {
+      background: rgba(56, 189, 248, 0.22);
+      border-color: rgba(56, 189, 248, 0.55);
+      color: #f8fafc;
+    }
+
+    .rrw-thumb-dl-btn[aria-pressed="true"] {
+      background: rgba(16, 185, 129, 0.22);
+      border-color: rgba(52, 211, 153, 0.62);
+      color: #6ee7b7;
+    }
+
+    /* 批量自定义 Tag 面板与单卡自由 Tag 输入 */
+    .rrw-batch-tag-bar {
+      align-items: center;
+      background: rgba(30, 41, 59, 0.85);
+      border: 1px solid rgba(99, 102, 241, 0.4);
+      border-radius: 10px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 4px;
+      padding: 7px 9px;
+    }
+
+    .rrw-batch-tag-input,
+    .rrw-custom-tag-input {
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      border-radius: 7px;
+      color: #f8fafc;
+      flex: 1 1 160px;
+      font-size: 12px;
+      min-block-size: 30px;
+      padding: 4px 8px;
+    }
+
+    .rrw-custom-tag-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 6px;
+    }
+
+    .rrw-user-tag-chip {
+      align-items: center;
+      background: rgba(129, 140, 248, 0.22);
+      border: 1px solid rgba(129, 140, 248, 0.5);
+      border-radius: 999px;
+      color: #e0e7ff;
+      display: inline-flex;
+      font-size: 11px;
+      gap: 4px;
+      padding: 2px 7px;
+    }
+
+    .rrw-user-tag-chip button {
+      appearance: none;
+      background: transparent;
+      border: 0;
+      color: #c7d2fe;
+      cursor: pointer;
+      font-size: 12px;
+      line-height: 1;
+      padding: 0 2px;
+    }
+
+    /* 下载可观测性原生 <progress> 条 */
+    .rrw-dl-progress-wrap {
+      align-items: center;
+      background: rgba(15, 23, 42, 0.92);
+      border-top: 1px solid rgba(56, 189, 248, 0.35);
+      color: #e0f2fe;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      padding: 8px 14px;
+    }
+
+    .rrw-dl-progress-wrap[hidden] {
+      display: none !important;
+    }
+
+    .rrw-dl-progress-meta {
+      display: flex;
+      font-size: 12px;
+      gap: 8px;
+      justify-content: space-between;
+      width: 100%;
+    }
+
+    .rrw-dl-progress-bar {
+      accent-color: #38bdf8;
+      border-radius: 999px;
+      height: 8px;
+      width: 100%;
+    }
+
+    /* 关注作者视图与页面注入关注按钮 */
+    .rrw-authors-view {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      height: 100%;
+      overflow-y: auto;
+      padding: 10px 14px 16px;
+    }
+
+    .rrw-authors-add-form {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .rrw-authors-grid {
+      display: grid;
+      gap: 10px;
+      grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+    }
+
+    .rrw-author-card {
+      background: rgba(30, 41, 59, 0.72);
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      border-radius: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 10px 12px;
+    }
+
+    .rrw-author-card.has-new {
+      border-color: rgba(251, 191, 36, 0.65);
+    }
+
+    .rrw-author-head {
+      align-items: center;
+      display: flex;
+      gap: 6px;
+      justify-content: space-between;
+    }
+
+    .rrw-author-name {
+      color: #f8fafc;
+      font-size: 14px;
+      font-weight: 700;
+      overflow: hidden;
+      text-decoration: none;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .rrw-author-meta {
+      color: #94a3b8;
+      font-size: 12px;
+    }
+
+    .rrw-author-actions {
+      display: flex;
+      gap: 6px;
+      margin-top: 2px;
+    }
+
+    .rrw-page-follow-btn {
+      align-items: center;
+      appearance: none;
+      background: rgba(30, 41, 59, 0.88);
+      border: 1px solid rgba(251, 191, 36, 0.52);
+      border-radius: 999px;
+      color: #fde68a;
+      cursor: pointer;
+      display: inline-flex;
+      font: 600 12px/1.2 system-ui, -apple-system, sans-serif;
+      gap: 4px;
+      margin-left: 8px;
+      padding: 4px 10px;
+      vertical-align: middle;
+    }
+
+    .rrw-page-follow-btn[aria-pressed="true"] {
+      background: rgba(245, 158, 11, 0.25);
+      border-color: rgba(251, 191, 36, 0.9);
+      color: #fef3c7;
+    }
+
+    @media (max-width: 640px) {
+      .rrw-thumb-dl-btn {
+        font-size: 9px;
+        padding: 2px;
+        width: 46px;
+      }
+    }
   `;
 
   addStyle(css);
@@ -920,6 +1214,11 @@
   let checkingUpdates = false;
   let isDownloading = false;
   let activeTaskAbort = null;
+  let followedAuthors = readFollowedAuthors();
+  let desktopLayoutMode = readDesktopLayoutMode();
+  let batchTagPanelOpen = false;
+  let checkingAuthors = false;
+  let downloadProgressState = null;
   const selectedPaths = new Set();
   const selectedTags = new Set();
 
@@ -927,6 +1226,10 @@
   let dialog;
   let dialogContent;
   let dialogStatusNode;
+  let dialogProgressNode;
+  let dialogProgressBar;
+  let dialogProgressMetaLeft;
+  let dialogProgressMetaRight;
   let controlsFoldNode;
   let controlsActionsNode;
   let controlsFilterSlot;
@@ -991,12 +1294,14 @@
   }
 
   function bootstrap() {
+    syncDlMarksStorage(state && state.items);
     setupCrossTabSync();
     setupExternalBridgeEvents();
     waitForSvelteHydration(() => {
       hydrationReady = true;
       renderToolbar();
       renderDetailButton();
+      renderPageFollowButtons();
       scanCards();
       observePage();
       patchHistory();
@@ -1047,6 +1352,266 @@
     if (n >= 1024) return `${(n / 1024).toFixed(0)} KB`;
     return `${n} B`;
   }
+  function formatYyMmDd(input) {
+    const d = input ? new Date(input) : new Date();
+    if (Number.isNaN(d.getTime())) {
+      const now = new Date();
+      return `${String(now.getFullYear()).slice(-2)}_${String(now.getMonth() + 1).padStart(2, '0')}_${String(now.getDate()).padStart(2, '0')}`;
+    }
+    return `${String(d.getFullYear()).slice(-2)}_${String(d.getMonth() + 1).padStart(2, '0')}_${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  function formatFullDateTime(iso) {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return String(iso);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  }
+
+  function appendDateStampToFileName(fileName, dateInput) {
+    const stamp = formatYyMmDd(dateInput);
+    const raw = String(fileName || 'risurealm-card.download');
+    const dot = raw.lastIndexOf('.');
+    const base = dot > 0 ? raw.slice(0, dot) : raw;
+    const ext = dot > 0 ? raw.slice(dot) : '';
+    if (/_\d{2}_\d{2}_\d{2}$/.test(base)) return raw;
+    return `${base}_${stamp}${ext}`;
+  }
+
+  function readDesktopLayoutMode() {
+    try {
+      const gm = typeof GM_getValue === 'function' ? GM_getValue(DESKTOP_LAYOUT_KEY, null) : null;
+      if (gm === 'list' || gm === 'masonry') return gm;
+    } catch (_) {
+      // ignore
+    }
+    try {
+      const ls = localStorage.getItem(DESKTOP_LAYOUT_KEY);
+      if (ls === 'list' || ls === 'masonry') return ls;
+    } catch (_) {
+      // ignore
+    }
+    return 'masonry'; // PC 端默认瀑布流
+  }
+
+  function writeDesktopLayoutMode(mode) {
+    desktopLayoutMode = mode === 'list' ? 'list' : 'masonry';
+    try {
+      if (typeof GM_setValue === 'function') GM_setValue(DESKTOP_LAYOUT_KEY, desktopLayoutMode);
+    } catch (_) {
+      // ignore
+    }
+    try {
+      localStorage.setItem(DESKTOP_LAYOUT_KEY, desktopLayoutMode);
+    } catch (_) {
+      // ignore
+    }
+  }
+
+  function normalizeAuthorName(name) {
+    try {
+      return decodeURIComponent(String(name || '')).replace(/^@+/, '').trim();
+    } catch (_) {
+      return String(name || '').replace(/^@+/, '').trim();
+    }
+  }
+
+  function authorKey(name) {
+    return normalizeAuthorName(name).toLowerCase();
+  }
+
+  function normalizeFollowedAuthors(raw) {
+    const out = {};
+    if (!raw) return out;
+    let parsed = raw;
+    if (typeof raw === 'string') {
+      try {
+        parsed = JSON.parse(raw);
+      } catch (_) {
+        return out;
+      }
+    }
+    const entries = Array.isArray(parsed)
+      ? parsed.map((entry) => [typeof entry === 'string' ? entry : (entry && entry.name), entry])
+      : (parsed && typeof parsed === 'object' ? Object.entries(parsed) : []);
+    entries.forEach(([k, v]) => {
+      const name = normalizeAuthorName(typeof v === 'string' ? v : ((v && v.name) || k));
+      if (!name) return;
+      const key = authorKey(name);
+      const obj = v && typeof v === 'object' ? v : {};
+      out[key] = {
+        followedAt: String(obj.followedAt || new Date().toISOString()),
+        lastCheckedAt: String(obj.lastCheckedAt || ''),
+        lastKnownCount: Number(obj.lastKnownCount || 0) || 0,
+        latestPath: String(obj.latestPath || ''),
+        latestTitle: String(obj.latestTitle || ''),
+        name,
+        newCount: Number(obj.newCount || 0) || 0,
+      };
+    });
+    return out;
+  }
+
+  function readFollowedAuthors() {
+    try {
+      const gm = typeof GM_getValue === 'function' ? GM_getValue(FOLLOWED_AUTHORS_KEY, null) : null;
+      if (gm !== null && gm !== undefined) return normalizeFollowedAuthors(gm);
+    } catch (_) {
+      // ignore
+    }
+    try {
+      const ls = localStorage.getItem(FOLLOWED_AUTHORS_KEY);
+      if (ls) return normalizeFollowedAuthors(ls);
+    } catch (_) {
+      // ignore
+    }
+    return {};
+  }
+
+  function persistFollowedAuthors(nextMap) {
+    followedAuthors = normalizeFollowedAuthors(nextMap);
+    const raw = JSON.stringify(followedAuthors);
+    try {
+      if (typeof GM_setValue === 'function') GM_setValue(FOLLOWED_AUTHORS_KEY, raw);
+    } catch (_) {
+      // ignore
+    }
+    try {
+      localStorage.setItem(FOLLOWED_AUTHORS_KEY, raw);
+    } catch (_) {
+      // ignore
+    }
+    broadcastUpdate('authors');
+  }
+
+  function isAuthorFollowed(name) {
+    const key = authorKey(name);
+    return Boolean(key && followedAuthors[key]);
+  }
+
+  function toggleFollowAuthor(name) {
+    const clean = normalizeAuthorName(name);
+    if (!clean) return false;
+    const key = authorKey(clean);
+    const next = { ...followedAuthors };
+    let nowFollowed = false;
+    if (next[key]) {
+      delete next[key];
+      nowFollowed = false;
+    } else {
+      next[key] = {
+        followedAt: new Date().toISOString(),
+        lastCheckedAt: '',
+        lastKnownCount: 0,
+        latestPath: '',
+        latestTitle: '',
+        name: clean,
+        newCount: 0,
+      };
+      nowFollowed = true;
+    }
+    persistFollowedAuthors(next);
+    renderPageFollowButtons();
+    if (dialog && dialog.open) renderPanelBody();
+    return nowFollowed;
+  }
+
+  function syncDlMarksStorage(itemsObj) {
+    try {
+      const marks = {};
+      Object.values(itemsObj || {}).forEach((it) => {
+        if (it && it.path && it.downloadedAt) marks[it.path] = it.downloadedAt;
+      });
+      localStorage.setItem(DL_MARKS_KEY, JSON.stringify(marks));
+    } catch (_) {
+      // ignore
+    }
+    try {
+      window.dispatchEvent(new CustomEvent('rrw:state-updated'));
+      if (pageWin && pageWin !== window && typeof pageWin.dispatchEvent === 'function') {
+        pageWin.dispatchEvent(new CustomEvent('rrw:state-updated'));
+      }
+    } catch (_) {
+      // ignore
+    }
+  }
+
+  function buildAutoAddMeta(path, detail) {
+    const normPath = canonicalPath(path);
+    const shared = lookupSharedCardMeta(normPath);
+    const d = detail && typeof detail === 'object' ? detail : {};
+    const pageMeta = currentDetailPath() === normPath ? extractCurrentPageMeta() : null;
+    const title = d.title || (pageMeta && pageMeta.title) || (shared && shared.title) || idFromPath(normPath) || 'Untitled';
+    const author = d.author || (pageMeta && pageMeta.author) || (shared && shared.author) || '';
+    const image = d.image || (pageMeta && pageMeta.image) || '';
+    const rawDl = String(d.download || (pageMeta && pageMeta.download) || (shared && shared.download) || '').trim();
+    const dlNum = Number(d.downloadNum || 0) || parseDownloadCount(rawDl);
+    const descDigest = String(d.descDigest || (pageMeta && pageMeta.descDigest) || (shared && shared.descDigest) || '');
+    const protonUrls = Array.from(new Set([
+      ...(pageMeta && Array.isArray(pageMeta.protonUrls) ? pageMeta.protonUrls : []),
+      ...extractProtonUrls(descDigest),
+    ])).slice(0, 6);
+    const now = new Date().toISOString();
+    return {
+      addedAt: now,
+      author,
+      changelogDate: parseLatestChangelogDate(descDigest),
+      descDigest,
+      download: rawDl || formatDownloadShort('', dlNum),
+      downloadedAt: d.downloadedAt || now,
+      downloadName: (pageMeta && pageMeta.downloadName) || '',
+      downloadNum: dlNum,
+      downloadType: (pageMeta && pageMeta.downloadType) || '',
+      downloadUrl: (pageMeta && pageMeta.downloadUrl) || '',
+      hasProton: protonUrls.length > 0,
+      hasUpdate: false,
+      image,
+      note: '',
+      path: normPath,
+      protonUrls,
+      rawType: d.type || (pageMeta && pageMeta.rawType) || (shared && shared.type) || typeFromPath(normPath),
+      remoteDate: Number((pageMeta && pageMeta.remoteDate) || (shared && shared.date) || 0),
+      seenRemoteDate: Number((pageMeta && pageMeta.remoteDate) || (shared && shared.date) || 0),
+      tags: normalizeTags((pageMeta && pageMeta.tags) || []),
+      title,
+      type: normalizeItemType(d.type || (pageMeta && pageMeta.type), '', normPath),
+      updatedAt: now,
+      url: new URL(normPath, baseOrigin()).href,
+      userTags: [],
+    };
+  }
+
+  function setItemDownloadedState(path, isDownloaded, detail) {
+    const normPath = canonicalPath(path);
+    if (!DETAIL_PATH_RE.test(normPath)) return;
+    const now = (detail && detail.downloadedAt) || new Date().toISOString();
+    mutateStore((items) => {
+      const existing = items[normPath];
+      if (isDownloaded) {
+        if (existing) {
+          items[normPath] = {
+            ...existing,
+            downloadedAt: now,
+            hasUpdate: false,
+            seenRemoteDate: Math.max(existing.seenRemoteDate || 0, existing.remoteDate || 0),
+            updatedAt: now,
+          };
+        } else {
+          // 手动下载或手动标记“已下载”时自动加入心愿单
+          items[normPath] = buildAutoAddMeta(normPath, { ...(detail || {}), downloadedAt: now });
+        }
+        return true;
+      }
+      if (!existing || !existing.downloadedAt) return false;
+      items[normPath] = {
+        ...existing,
+        downloadedAt: '',
+        updatedAt: now,
+      };
+      return true;
+    });
+  }
+
 
   function extractProtonUrls(text) {
     if (!text) return [];
@@ -1109,20 +1674,56 @@
         // Ignore
       }
     }
-    window.addEventListener('rrw:mark-downloaded', (e) => {
-      const path = e && e.detail && canonicalPath(e.detail.path);
-      if (!path || !state.items[path]) return;
-      markItemsDownloaded([path]);
-    });
+    const handleMarkDownloaded = (e) => {
+      const detail = e && e.detail;
+      const path = detail && canonicalPath(detail.path);
+      if (!path) return;
+      if (state.items[path] || detail.autoAdd !== false) {
+        setItemDownloadedState(path, true, detail);
+      }
+    };
+    const handleToggleDownloaded = (e) => {
+      const detail = e && e.detail;
+      const path = detail && canonicalPath(detail.path);
+      if (!path) return;
+      const nextDownloaded = typeof detail.downloaded === 'boolean'
+        ? detail.downloaded
+        : !Boolean(state.items[path] && state.items[path].downloadedAt);
+      setItemDownloadedState(path, nextDownloaded, detail);
+    };
+
+    window.addEventListener('rrw:mark-downloaded', handleMarkDownloaded);
+    window.addEventListener('rrw:toggle-downloaded', handleToggleDownloaded);
+    if (pageWin && pageWin !== window && typeof pageWin.addEventListener === 'function') {
+      try {
+        pageWin.addEventListener('rrw:mark-downloaded', handleMarkDownloaded);
+        pageWin.addEventListener('rrw:toggle-downloaded', handleToggleDownloaded);
+      } catch (_) {
+        // Ignore
+      }
+    }
 
     document.addEventListener('click', (e) => {
       const link = e.target instanceof Element ? e.target.closest('a[href*="/api/v1/download/"]') : null;
       if (!link) return;
-      const m = (link.getAttribute('href') || '').match(/\/api\/v1\/download\/[^/]+\/([^/?#]+)/);
+      const href = link.getAttribute('href') || '';
+      const m = href.match(/\/api\/v1\/download\/([^/]+)\/([^/?#]+)/);
       if (!m) return;
-      const candidatePaths = [`/character/${m[1]}`, `/preset/${m[1]}`, `/module/${m[1]}`];
+      const fmt = m[1].toLowerCase();
+      const id = m[2];
+      const candidatePaths = [`/character/${id}`, `/preset/${id}`, `/module/${id}`];
       const hit = candidatePaths.filter((p) => Boolean(state.items[p]));
-      if (hit.length) markItemsDownloaded(hit);
+      if (hit.length) {
+        markItemsDownloaded(hit);
+        return;
+      }
+      const detailPath = currentDetailPath();
+      if (detailPath && detailPath.endsWith(`/${id}`)) {
+        setItemDownloadedState(detailPath, true, extractCurrentPageMeta());
+      } else {
+        const inferredPrefix = fmt.includes('preset') ? '/preset/' : (fmt.includes('module') || fmt.includes('lorebook') ? '/module/' : '/character/');
+        setItemDownloadedState(`${inferredPrefix}${id}`, true, {});
+      }
     }, true);
   }
 
@@ -1140,7 +1741,13 @@
         GM_addValueChangeListener(NON_COMMERCIAL_KEY, (_key, _oldVal, newVal, remote) => {
           if (!remote) return;
           nonCommercialDownload = newVal === true || newVal === 'true';
-          renderPanelBody();
+          if (dialog && dialog.open) renderPanelBody();
+        });
+        GM_addValueChangeListener(FOLLOWED_AUTHORS_KEY, (_key, _oldVal, newVal, remote) => {
+          if (!remote) return;
+          followedAuthors = normalizeFollowedAuthors(newVal);
+          renderPageFollowButtons();
+          if (dialog && dialog.open) renderPanelBody();
         });
         GM_addValueChangeListener(SORT_PREF_KEY, (_key, _oldVal, newVal, remote) => {
           if (!remote) return;
@@ -1348,6 +1955,7 @@
     } catch (error) {
       if (!savedToGm) console.error('[RisuRealm Wishlist] Failed to save wishlist', error);
     }
+    syncDlMarksStorage(storeToSave && storeToSave.items);
   }
 
   function readBool(key) {
@@ -2032,6 +2640,136 @@
     });
   }
 
+
+  function currentCreatorNameFromUrl() {
+    const m = location.pathname.match(/^\/creator\/([^/?#]+)/);
+    return m ? normalizeAuthorName(m[1]) : '';
+  }
+
+  function renderPageFollowButtons() {
+    const creatorName = currentCreatorNameFromUrl();
+    if (creatorName) {
+      const existing = document.querySelector('.rrw-creator-follow-btn');
+      const followed = isAuthorFollowed(creatorName);
+      if (existing) {
+        existing.textContent = followed ? '★ 已关注作者' : '⭐ 关注作者';
+        existing.setAttribute('aria-pressed', String(followed));
+      } else {
+        const heading = document.querySelector('.rrui-creator-toolbar, h1, h2');
+        if (heading) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'rrw-page-follow-btn rrw-creator-follow-btn';
+          btn.textContent = followed ? '★ 已关注作者' : '⭐ 关注作者';
+          btn.setAttribute('aria-pressed', String(followed));
+          btn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            toggleFollowAuthor(creatorName);
+          });
+          if (heading.classList && heading.classList.contains('rrui-creator-bar')) {
+            heading.append(btn);
+          } else {
+            heading.insertAdjacentElement('afterend', btn);
+          }
+        }
+      }
+    }
+
+    if (currentDetailPath()) {
+      const detailCard = findDetailCardContainer();
+      const authorLink = (detailCard && detailCard.querySelector('a[href^="/creator/"]'))
+        || document.querySelector('a[href^="/creator/"]');
+      if (authorLink) {
+        const m = (authorLink.getAttribute('href') || '').match(/^\/creator\/([^/?#]+)/);
+        const authorName = m ? normalizeAuthorName(m[1]) : normalizeAuthorName(authorLink.textContent);
+        if (authorName) {
+          const followed = isAuthorFollowed(authorName);
+          let btn = authorLink.parentElement && authorLink.parentElement.querySelector('.rrw-detail-follow-btn');
+          if (!btn) {
+            btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'rrw-page-follow-btn rrw-detail-follow-btn';
+            btn.addEventListener('click', (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              toggleFollowAuthor(authorName);
+            });
+            authorLink.insertAdjacentElement('afterend', btn);
+          }
+          btn.textContent = followed ? '★ 已关注' : '⭐ 关注';
+          btn.setAttribute('aria-pressed', String(followed));
+          btn.title = followed ? `取消关注作者 ${authorName}` : `关注作者 ${authorName}`;
+        }
+      }
+    }
+  }
+
+  async function checkFollowedAuthorsUpdates() {
+    if (checkingAuthors || checkingUpdates || isDownloading) return;
+    const keys = Object.keys(followedAuthors);
+    if (!keys.length) {
+      statusText = '还没有关注的作者，可先添加作者或在作者页点击“⭐ 关注作者”。';
+      renderPanelBody();
+      return;
+    }
+
+    const abortCtrl = new AbortController();
+    activeTaskAbort = abortCtrl;
+    checkingAuthors = true;
+    let updatedAuthors = 0;
+
+    for (let i = 0; i < keys.length; i += 1) {
+      if (abortCtrl.signal.aborted) break;
+      const key = keys[i];
+      const entry = followedAuthors[key];
+      if (!entry) continue;
+
+      if (i > 0) {
+        await sleepWithAbort(650 + Math.floor(Math.random() * 450), abortCtrl.signal);
+        if (abortCtrl.signal.aborted) break;
+      }
+
+      statusText = `正在串行检查关注作者 (${i + 1}/${keys.length}): ${entry.name}`;
+      renderPanelBody();
+
+      try {
+        const res = await fetch(new URL(`/creator/${encodeURIComponent(entry.name)}`, baseOrigin()).href, {
+          credentials: 'same-origin',
+          signal: abortCtrl.signal,
+        });
+        if (res.ok) {
+          const html = await res.text();
+          const cardMatches = Array.from(html.matchAll(/href="(\/(?:character|preset|module)\/[^"?#]+)"/g));
+          const uniquePaths = Array.from(new Set(cardMatches.map((m) => m[1])));
+          const count = uniquePaths.length;
+          const prevCount = entry.lastKnownCount || 0;
+          const newCount = prevCount > 0 && count > prevCount
+            ? count - prevCount
+            : (entry.latestPath && uniquePaths[0] && uniquePaths[0] !== entry.latestPath ? 1 : 0);
+          if (newCount > 0) updatedAuthors += 1;
+          followedAuthors[key] = {
+            ...entry,
+            lastCheckedAt: new Date().toISOString(),
+            lastKnownCount: count || prevCount,
+            latestPath: uniquePaths[0] || entry.latestPath,
+            newCount,
+          };
+        }
+      } catch (err) {
+        if (abortCtrl.signal.aborted || (err && err.name === 'AbortError')) break;
+      }
+    }
+
+    persistFollowedAuthors(followedAuthors);
+    checkingAuthors = false;
+    activeTaskAbort = null;
+    statusText = abortCtrl.signal.aborted
+      ? '已停止作者新卡检查。'
+      : `关注作者检查完成：共检查 ${keys.length} 位作者${updatedAuthors ? `，发现 ${updatedAuthors} 位有新动态` : '，暂无新增卡片'}。`;
+    renderPanelBody();
+  }
+
   function updateDetailButton() {
     if (!detailButton) return;
     const path = currentDetailPath();
@@ -2522,13 +3260,27 @@
     dialogContent = document.createElement('div');
     dialogContent.className = 'rrw-dialog-body';
 
+    dialogProgressNode = document.createElement('div');
+    dialogProgressNode.className = 'rrw-dl-progress-wrap';
+    dialogProgressNode.hidden = true;
+    const progMeta = document.createElement('div');
+    progMeta.className = 'rrw-dl-progress-meta';
+    dialogProgressMetaLeft = document.createElement('span');
+    dialogProgressMetaRight = document.createElement('span');
+    progMeta.append(dialogProgressMetaLeft, dialogProgressMetaRight);
+    dialogProgressBar = document.createElement('progress');
+    dialogProgressBar.className = 'rrw-dl-progress-bar';
+    dialogProgressBar.max = 100;
+    dialogProgressBar.value = 0;
+    dialogProgressNode.append(progMeta, dialogProgressBar);
+
     dialogStatusNode = document.createElement('div');
     dialogStatusNode.className = 'rrw-status';
     dialogStatusNode.setAttribute('role', 'status');
     dialogStatusNode.setAttribute('aria-live', 'polite');
     dialogStatusNode.hidden = true;
 
-    dialog.append(header, controlsFoldNode, dialogContent, dialogStatusNode);
+    dialog.append(header, controlsFoldNode, dialogContent, dialogProgressNode, dialogStatusNode);
     document.body.append(dialog);
     return dialog;
   }
@@ -2563,6 +3315,33 @@
     if (!dialogStatusNode) return;
     dialogStatusNode.textContent = statusText || '';
     dialogStatusNode.hidden = !statusText;
+    syncProgressNode();
+  }
+
+  function syncProgressNode() {
+    if (!dialogProgressNode || !dialogProgressBar) return;
+    if (!downloadProgressState) {
+      dialogProgressNode.hidden = true;
+      return;
+    }
+    dialogProgressNode.hidden = false;
+    dialogProgressMetaLeft.textContent = downloadProgressState.left || '';
+    dialogProgressMetaRight.textContent = downloadProgressState.right || '';
+    if (typeof downloadProgressState.pct === 'number' && Number.isFinite(downloadProgressState.pct)) {
+      dialogProgressBar.value = Math.max(0, Math.min(100, downloadProgressState.pct));
+    } else {
+      dialogProgressBar.removeAttribute('value');
+    }
+  }
+
+  function setDownloadProgress(left, right, pct) {
+    downloadProgressState = { left, right, pct };
+    syncProgressNode();
+  }
+
+  function clearDownloadProgress() {
+    downloadProgressState = null;
+    syncProgressNode();
   }
 
   function capturePanelScrollState() {
@@ -2599,9 +3378,11 @@
 
     const activeItems = tabItems.filter((item) => matchesTagFilter(item) && matchesSearchQuery(item));
     const selectedCount = Array.from(selectedPaths).filter((p) => Boolean(state.items[p])).length;
-    const taskRunning = checkingUpdates || isDownloading;
+    const taskRunning = checkingUpdates || isDownloading || checkingAuthors;
 
     const compact = isCompactDialogViewport();
+    const useMasonry = !compact && !ioDrawerOpen && panelFilter !== 'authors' && desktopLayoutMode === 'masonry';
+    dialog.classList.toggle('is-desktop-masonry', useMasonry);
     const titleNode = dialog.querySelector('#rrw-dialog-title');
     if (titleNode) {
       titleNode.textContent = ioDrawerOpen
@@ -2632,6 +3413,16 @@
         foldBtn.setAttribute('aria-expanded', String(mobileControlsExpanded));
         foldBtn.setAttribute('aria-pressed', String(mobileControlsExpanded || activeFilterMarks > 0));
         headerQuick.append(foldBtn);
+      }
+
+      if (!compact && !ioDrawerOpen && panelFilter !== 'authors') {
+        const layoutBtn = actionBtn(desktopLayoutMode === 'masonry' ? '⊞ 瀑布流' : '☰ 列表', () => {
+          writeDesktopLayoutMode(desktopLayoutMode === 'masonry' ? 'list' : 'masonry');
+          renderPanelBody();
+        });
+        layoutBtn.setAttribute('aria-pressed', String(desktopLayoutMode === 'masonry'));
+        layoutBtn.title = '切换桌面端瀑布流 / 列表布局（手机端保持单列不变）';
+        headerQuick.append(layoutBtn);
       }
 
       const ioDrawerBtn = actionBtn(ioDrawerOpen ? '← 返回列表' : '⇄ 导入/更多', () => {
@@ -2695,11 +3486,11 @@
     }
 
     const searchRow = dialog.querySelector('.rrw-search-row');
-    if (searchRow) searchRow.hidden = ioDrawerOpen || sortedAllItems.length === 0;
+    if (searchRow) searchRow.hidden = ioDrawerOpen || panelFilter === 'authors' || sortedAllItems.length === 0;
 
     if (controlsFilterSlot) {
       controlsFilterSlot.innerHTML = '';
-      if (!ioDrawerOpen && sortedAllItems.length > 0) {
+      if (!ioDrawerOpen && (sortedAllItems.length > 0 || Object.keys(followedAuthors).length > 0 || panelFilter === 'authors')) {
         controlsFilterSlot.append(createFilterBar(
           sortedAllItems,
           characterItems,
@@ -2724,6 +3515,12 @@
       return;
     }
 
+    if (panelFilter === 'authors') {
+      dialogContent.append(createFollowedAuthorsView(sortedAllItems));
+      syncStatusNode();
+      return;
+    }
+
     if (!sortedAllItems.length) {
       const empty = document.createElement('div');
       empty.className = 'rrw-empty';
@@ -2744,7 +3541,7 @@
       dialogContent.append(empty);
     } else {
       const list = document.createElement('div');
-      list.className = 'rrw-list';
+      list.className = useMasonry ? 'rrw-list is-masonry' : 'rrw-list';
       activeItems.forEach((item) => list.append(createWishlistRow(item)));
       dialogContent.append(list);
       list.scrollTop = savedListScrollTop;
@@ -2911,6 +3708,139 @@
     return btn;
   }
 
+
+  function createFollowedAuthorsView(sortedAllItems) {
+    const wrap = document.createElement('div');
+    wrap.className = 'rrw-authors-view';
+
+    const form = document.createElement('form');
+    form.className = 'rrw-authors-add-form';
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'rrw-batch-tag-input';
+    input.placeholder = '输入作者用户名或粘贴 /creator/xxx 链接...';
+    const addBtn = document.createElement('button');
+    addBtn.type = 'submit';
+    addBtn.textContent = '＋ 关注作者';
+    const checkBtn = actionBtn(checkingAuthors ? '检查中...' : '🔄 检查关注作者新卡', checkFollowedAuthorsUpdates);
+    checkBtn.disabled = checkingAuthors || checkingUpdates || isDownloading;
+
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const raw = input.value.trim();
+      if (!raw) return;
+      const m = raw.match(/\/creator\/([^/?#]+)/);
+      const name = normalizeAuthorName(m ? m[1] : raw);
+      if (!name) return;
+      if (!isAuthorFollowed(name)) {
+        toggleFollowAuthor(name);
+        statusText = `已关注作者：${name}`;
+      } else {
+        statusText = `作者 ${name} 已在关注列表中。`;
+      }
+      input.value = '';
+      renderPanelBody();
+    });
+    form.append(input, addBtn, checkBtn);
+    wrap.append(form);
+
+    const list = Object.values(followedAuthors).sort((a, b) => compareNaturalText(a.name, b.name));
+    if (!list.length) {
+      const empty = document.createElement('div');
+      empty.className = 'rrw-empty';
+      empty.textContent = '还没有关注的作者。可以在上方输入用户名添加，或在作者主页 / 卡片详情页点击“⭐ 关注作者”。';
+      wrap.append(empty);
+      return wrap;
+    }
+
+    const grid = document.createElement('div');
+    grid.className = 'rrw-authors-grid';
+    list.forEach((author) => {
+      const card = document.createElement('article');
+      card.className = `rrw-author-card${author.newCount > 0 ? ' has-new' : ''}`;
+
+      const head = document.createElement('div');
+      head.className = 'rrw-author-head';
+      const link = document.createElement('a');
+      link.className = 'rrw-author-name';
+      link.href = new URL(`/creator/${encodeURIComponent(author.name)}`, baseOrigin()).href;
+      link.textContent = `@${author.name}`;
+      head.append(link);
+      if (author.newCount > 0) {
+        const pill = document.createElement('span');
+        pill.className = 'rrw-mini-pill rrw-mini-pill--update';
+        pill.textContent = `+${author.newCount} 新卡`;
+        head.append(pill);
+      }
+
+      const savedByAuthor = (sortedAllItems || []).filter((it) => authorKey(it.author) === authorKey(author.name)).length;
+      const meta = document.createElement('div');
+      meta.className = 'rrw-author-meta';
+      const parts = [`心愿单已藏 ${savedByAuthor} 张`];
+      if (author.lastKnownCount) parts.push(`主页约 ${author.lastKnownCount} 张`);
+      if (author.followedAt) parts.push(`关注于 ${formatYyMmDd(author.followedAt)}`);
+      meta.textContent = parts.join(' · ');
+
+      const actions = document.createElement('div');
+      actions.className = 'rrw-author-actions';
+      const openBtn = actionBtn('打开主页', () => {
+        window.open(link.href, '_blank', 'noopener,noreferrer');
+      });
+      const unfollowBtn = actionBtn('取消关注', () => {
+        toggleFollowAuthor(author.name);
+        statusText = `已取消关注：${author.name}`;
+        renderPanelBody();
+      });
+      actions.append(openBtn, unfollowBtn);
+
+      card.append(head, meta, actions);
+      grid.append(card);
+    });
+    wrap.append(grid);
+    return wrap;
+  }
+
+  function parseTagInputList(raw) {
+    return normalizeTags(String(raw || '').split(/[,，、;；\n]+/).map((s) => s.trim()).filter(Boolean));
+  }
+
+  function applyBatchUserTags(tagsToApply, mode) {
+    const cleanTags = normalizeTags(tagsToApply);
+    if (!cleanTags.length) {
+      statusText = '请先输入或点击至少一个 Tag。';
+      renderPanelBody();
+      return;
+    }
+    const targetPaths = Array.from(selectedPaths).filter((p) => Boolean(state.items[p]));
+    if (!targetPaths.length) {
+      statusText = '请先勾选要批量操作 Tag 的卡片。';
+      renderPanelBody();
+      return;
+    }
+    const now = new Date().toISOString();
+    mutateStore((items) => {
+      targetPaths.forEach((p) => {
+        const cur = items[p];
+        if (!cur) return;
+        const set = new Set(cur.userTags || []);
+        cleanTags.forEach((t) => {
+          if (mode === 'remove') set.delete(t);
+          else set.add(t);
+        });
+        items[p] = {
+          ...cur,
+          updatedAt: now,
+          userTags: Array.from(set),
+        };
+      });
+      return true;
+    });
+    statusText = mode === 'remove'
+      ? `已从 ${targetPaths.length} 张卡片批量移除 Tag：${cleanTags.join('、')}`
+      : `已为 ${targetPaths.length} 张卡片批量添加 Tag：${cleanTags.join('、')}`;
+    renderPanelBody();
+  }
+
   function createFilterBar(allItems, characterItems, presetItems, moduleItems, protonItems, updatedItems, tabItems, activeItems, selectedCount) {
     const bar = document.createElement('div');
     bar.className = 'rrw-filterbar';
@@ -2927,7 +3857,9 @@
     if (updatedItems.length > 0 || panelFilter === 'updated') {
       tabs.append(createWishlistTab('updated', `✨更新 (${updatedItems.length})`));
     }
+    tabs.append(createWishlistTab('authors', `⭐关注作者 (${Object.keys(followedAuthors).length})`));
     bar.append(tabs);
+    if (panelFilter === 'authors') return bar;
 
     // 多维排序栏（点击当前激活项自动翻转 ↑ / ↓ 正逆序）
     const sortBar = document.createElement('div');
@@ -2983,12 +3915,38 @@
     tagToggleButton.setAttribute('aria-expanded', String(tagExpanded));
     tagToggleButton.setAttribute('aria-pressed', String(tagExpanded || selectedTags.size > 0));
 
+    const batchTagBtn = actionBtn(selectedCount ? `🏷️ 批量Tag(${selectedCount})` : '🏷️ 批量Tag', () => {
+      batchTagPanelOpen = !batchTagPanelOpen;
+      renderPanelBody();
+    });
+    batchTagBtn.setAttribute('aria-expanded', String(batchTagPanelOpen));
+    batchTagBtn.setAttribute('aria-pressed', String(batchTagPanelOpen));
+    batchTagBtn.title = '为已勾选的多张卡片批量添加或移除自定义 Tag';
+
     const count = document.createElement('span');
     count.className = 'rrw-selected-count';
     count.textContent = `显示 ${activeItems.length} · 已选 ${selectedCount}`;
 
-    selectBar.append(selectAllButton, clearSelectedButton, tagToggleButton, count);
+    selectBar.append(selectAllButton, clearSelectedButton, tagToggleButton, batchTagBtn, count);
     bar.append(selectBar);
+
+    if (batchTagPanelOpen) {
+      const bBar = document.createElement('div');
+      bBar.className = 'rrw-batch-tag-bar';
+      const bInput = document.createElement('input');
+      bInput.type = 'text';
+      bInput.className = 'rrw-batch-tag-input';
+      bInput.placeholder = '批量输入自定义 Tag（逗号分隔，如：精选, 待汉化）...';
+      const bAdd = actionBtn('＋ 批量加Tag', () => applyBatchUserTags(parseTagInputList(bInput.value), 'add'));
+      const bRem = actionBtn('－ 批量删Tag', () => applyBatchUserTags(parseTagInputList(bInput.value), 'remove'));
+      bBar.append(bInput, bAdd, bRem);
+      QUICK_USER_TAGS.forEach((qt) => {
+        const qBtn = actionBtn(`+${qt}`, () => applyBatchUserTags([qt], 'add'));
+        qBtn.className = 'rrw-tag';
+        bBar.append(qBtn);
+      });
+      bar.append(bBar);
+    }
 
     if (!tagExpanded || !tags.length) return bar;
 
@@ -3105,7 +4063,8 @@
     });
     checkLabel.append(checkbox);
 
-    let mediaNode;
+    const thumbCol = document.createElement('div');
+    thumbCol.className = 'rrw-thumb-col';
     if (item.image) {
       const img = document.createElement('img');
       img.className = 'rrw-item-thumb';
@@ -3114,14 +4073,31 @@
       img.width = 54;
       img.height = 54;
       img.src = item.image;
-      mediaNode = img;
+      thumbCol.append(img);
     } else {
       const placeholder = document.createElement('div');
       placeholder.className = 'rrw-item-thumb-placeholder';
       placeholder.setAttribute('aria-hidden', 'true');
       placeholder.textContent = wishlistGroupLabel(item);
-      mediaNode = placeholder;
+      thumbCol.append(placeholder);
     }
+
+    const dlToggleBtn = document.createElement('button');
+    dlToggleBtn.type = 'button';
+    dlToggleBtn.className = 'rrw-thumb-dl-btn';
+    const isDl = Boolean(item.downloadedAt);
+    dlToggleBtn.setAttribute('aria-pressed', String(isDl));
+    dlToggleBtn.textContent = isDl ? `✓ ${formatYyMmDd(item.downloadedAt)}` : '☐ 标已下';
+    dlToggleBtn.title = isDl
+      ? `已下载（标记时间：${formatFullDateTime(item.downloadedAt)}），点击取消标记`
+      : '手动标记为已下载并记录时间戳';
+    dlToggleBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setItemDownloadedState(item.path, !isDl, item);
+    });
+    thumbCol.append(dlToggleBtn);
+    const mediaNode = thumbCol;
 
     const mainCol = document.createElement('div');
     mainCol.className = 'rrw-item-main';
@@ -3144,13 +4120,7 @@
       p.textContent = 'NEW';
       titleRow.append(p);
     }
-    if (item.downloadedAt) {
-      const p = document.createElement('span');
-      p.className = 'rrw-mini-pill rrw-mini-pill--done';
-      p.textContent = '已下载';
-      p.title = `上次下载: ${item.downloadedAt.slice(0, 10)}`;
-      titleRow.append(p);
-    }
+    // 已下载状态与 yy_mm_dd 时间戳已统一置于封面图片正下方 (.rrw-thumb-dl-btn)
     if (itemHasProton(item) && !(item.protonUrls && item.protonUrls.length)) {
       const p = document.createElement('span');
       p.className = 'rrw-mini-pill rrw-mini-pill--proton';
@@ -3344,8 +4314,62 @@
       });
     });
 
+    const customTagRow = document.createElement('div');
+    customTagRow.className = 'rrw-custom-tag-row';
+    (item.userTags || []).forEach((ut) => {
+      const chip = document.createElement('span');
+      chip.className = 'rrw-user-tag-chip';
+      const lbl = document.createElement('span');
+      lbl.textContent = ut;
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.textContent = '×';
+      del.title = `移除标签 ${ut}`;
+      del.addEventListener('click', () => {
+        mutateStore((items) => {
+          const cur = items[item.path];
+          if (!cur) return false;
+          items[item.path] = {
+            ...cur,
+            updatedAt: new Date().toISOString(),
+            userTags: (cur.userTags || []).filter((x) => x !== ut),
+          };
+          return true;
+        });
+      });
+      chip.append(lbl, del);
+      customTagRow.append(chip);
+    });
+
+    const tagForm = document.createElement('form');
+    tagForm.className = 'rrw-note-input-row';
+    const tagInp = document.createElement('input');
+    tagInp.type = 'text';
+    tagInp.className = 'rrw-custom-tag-input';
+    tagInp.placeholder = '添加自定义 Tag（逗号分隔，回车添加）...';
+    const tagAddBtn = document.createElement('button');
+    tagAddBtn.type = 'submit';
+    tagAddBtn.textContent = '＋ 加Tag';
+    tagForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const extra = parseTagInputList(tagInp.value);
+      if (!extra.length) return;
+      tagInp.value = '';
+      mutateStore((items) => {
+        const cur = items[item.path];
+        if (!cur) return false;
+        items[item.path] = {
+          ...cur,
+          updatedAt: new Date().toISOString(),
+          userTags: normalizeTags([...(cur.userTags || []), ...extra]),
+        };
+        return true;
+      });
+    });
+    tagForm.append(tagInp, tagAddBtn);
+
     form.append(inp, saveBtn);
-    editor.append(quickBar, form);
+    editor.append(quickBar, customTagRow, tagForm, form);
     return editor;
   }
 
@@ -3459,6 +4483,7 @@
     }
     const payload = {
       exportedAt: new Date().toISOString(),
+      followedAuthors,
       sortOrder: sortPref,
       source: 'RisuRealm Wishlist',
       version: 2,
@@ -3496,12 +4521,24 @@
 
   async function applyFlexibleImportTexts(textList, sourceLabel) {
     const combinedItems = {};
+    const combinedAuthors = {};
     textList.forEach((rawText) => {
+      try {
+        const j = JSON.parse(rawText);
+        if (j && j.followedAuthors) {
+          Object.assign(combinedAuthors, normalizeFollowedAuthors(j.followedAuthors));
+        }
+      } catch (_) {
+        // Not JSON
+      }
       const parsed = parseFlexibleImportPayload(rawText);
       Object.entries(parsed.items).forEach(([path, item]) => {
         combinedItems[path] = combinedItems[path] ? mergeTwoWishlistItems(combinedItems[path], item) : item;
       });
     });
+    if (Object.keys(combinedAuthors).length) {
+      persistFollowedAuthors({ ...followedAuthors, ...combinedAuthors });
+    }
 
     const incomingEntries = Object.entries(combinedItems);
     if (!incomingEntries.length) {
@@ -3747,7 +4784,7 @@
      8. 防封号串行限速批量下载 + 大体积 CharX 流式分卷 ZIP 打包
      ========================================================================== */
 
-  async function fetchBestCandidateBlob(item, signal, onRateLimitWait) {
+  async function fetchBestCandidateBlob(item, signal, onRateLimitWait, onProgress) {
     let lastError = '没有可用下载格式';
     const cands = downloadCandidates(item);
 
@@ -3788,7 +4825,36 @@
             break; // 换下一个候选格式
           }
 
-          const blob = await response.blob();
+          let blob;
+          if (response.body && typeof response.body.getReader === 'function' && onProgress) {
+            const total = Number(response.headers.get('content-length') || 0);
+            const reader = response.body.getReader();
+            const chunks = [];
+            let loaded = 0;
+            const startedAt = Date.now();
+            let lastEmit = 0;
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              if (value) {
+                chunks.push(value);
+                loaded += value.byteLength;
+                const nowMs = Date.now();
+                if (nowMs - lastEmit >= 120) {
+                  lastEmit = nowMs;
+                  const elapsedSec = Math.max(0.05, (nowMs - startedAt) / 1000);
+                  const speedBps = loaded / elapsedSec;
+                  const pct = total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : null;
+                  onProgress({ format: candidate.format, loaded, name: candidate.name, pct, speedBps, total });
+                }
+              }
+            }
+            const elapsedSec = Math.max(0.05, (Date.now() - startedAt) / 1000);
+            onProgress({ format: candidate.format, loaded, name: candidate.name, pct: 100, speedBps: loaded / elapsedSec, total: total || loaded });
+            blob = new Blob(chunks, { type: response.headers.get('content-type') || 'application/octet-stream' });
+          } else {
+            blob = await response.blob();
+          }
           return { aborted: false, blob, error: '', name: candidate.name, rateLimited: false };
         } catch (error) {
           if ((signal && signal.aborted) || (error && error.name === 'AbortError')) {
@@ -3826,7 +4892,7 @@
     const succeededPaths = [];
     const failed = [];
     let stoppedByRateLimit = false;
-    const dateStr = new Date().toISOString().slice(0, 10);
+    const dateStr = formatYyMmDd();
 
     const flushCurrentVolume = async (isFinalFlush) => {
       if (!volumeEntries.length) return;
@@ -3848,7 +4914,7 @@
       const entriesToPack = [...volumeEntries, { blob: manifestBlob, crc: manifestCrc, name: 'wishlist-manifest.json' }];
 
       const zipBlob = buildStoreZipFromBlobs(entriesToPack);
-      triggerDownload(zipBlob, `risurealm-wishlist-pack-${dateStr}${partSuffix}.zip`);
+      triggerDownload(zipBlob, `risurealm-wishlist-pack${partSuffix}_${dateStr}.zip`);
       flushedVolumes += 1;
       volumeIndex += 1;
       // 立即清空当前卷 Blob 引用，交给浏览器垃圾回收释放大文件占用
@@ -3872,9 +4938,15 @@
       statusText = `正在串行拉取 (${i + 1}/${items.length} · 当前卷 ${formatBytes(volumeBytes)}): ${item.title || item.path}`;
       renderPanelBody();
 
+      setDownloadProgress(`[${i + 1}/${items.length}] 准备拉取 ${item.title || item.path}`, '连接中...', null);
       const res = await fetchBestCandidateBlob(item, abortCtrl.signal, (waitSec, code) => {
         statusText = `⚠️ 触发服务器限流保护 (${code})，自动暂停 ${waitSec}s 后重试 (${i + 1}/${items.length})...`;
+        setDownloadProgress(`[${i + 1}/${items.length}] 限流退避 (${code})`, `等待 ${waitSec}s`, null);
         renderPanelBody();
+      }, (prog) => {
+        const sizeStr = prog.total > 0 ? `${formatBytes(prog.loaded)} / ${formatBytes(prog.total)} (${prog.pct}%)` : formatBytes(prog.loaded);
+        const speedStr = `${formatBytes(prog.speedBps)}/s`;
+        setDownloadProgress(`[${i + 1}/${items.length}] ${prog.name} (${prog.format || 'card'})`, `${sizeStr} · ${speedStr}`, prog.pct);
       });
 
       if (res.aborted) break;
@@ -3939,6 +5011,7 @@
 
     isDownloading = false;
     activeTaskAbort = null;
+    clearDownloadProgress();
 
     if (succeededPaths.length) {
       markItemsDownloaded(succeededPaths);
@@ -4001,9 +5074,15 @@
       statusText = `正在串行下载 (${i + 1}/${items.length}): ${item.title || item.path}`;
       renderPanelBody();
 
+      setDownloadProgress(`[${i + 1}/${items.length}] 准备下载 ${item.title || item.path}`, '连接中...', null);
       const res = await fetchBestCandidateBlob(item, abortCtrl.signal, (waitSec, code) => {
         statusText = `⚠️ 触发服务器限流 (${code})，暂停 ${waitSec}s 后重试...`;
+        setDownloadProgress(`[${i + 1}/${items.length}] 限流退避 (${code})`, `等待 ${waitSec}s`, null);
         renderPanelBody();
+      }, (prog) => {
+        const sizeStr = prog.total > 0 ? `${formatBytes(prog.loaded)} / ${formatBytes(prog.total)} (${prog.pct}%)` : formatBytes(prog.loaded);
+        const speedStr = `${formatBytes(prog.speedBps)}/s`;
+        setDownloadProgress(`[${i + 1}/${items.length}] ${prog.name} (${prog.format || 'card'})`, `${sizeStr} · ${speedStr}`, prog.pct);
       });
 
       if (res.aborted) break;
@@ -4022,6 +5101,7 @@
     const wasAborted = abortCtrl.signal.aborted;
     isDownloading = false;
     activeTaskAbort = null;
+    clearDownloadProgress();
 
     if (succeededPaths.length) markItemsDownloaded(succeededPaths);
 
@@ -4061,13 +5141,13 @@
     const type = String(item.downloadType || item.type || typeFromPath(item.path)).toLowerCase();
     const candidates = [];
     const addFormat = (format, ext) => {
-      candidates.push({ format, name: `${title}.${ext}`, url: `/api/v1/download/${format}/${id}` });
+      candidates.push({ format, name: appendDateStampToFileName(`${title}.${ext}`), url: `/api/v1/download/${format}/${id}` });
     };
 
     if (item.downloadUrl) {
       candidates.push({
         format: downloadFormatFromUrl(item.downloadUrl),
-        name: item.downloadName || downloadNameFromUrl(title, item.downloadUrl),
+        name: appendDateStampToFileName(item.downloadName || downloadNameFromUrl(title, item.downloadUrl)),
         url: item.downloadUrl,
       });
     }
@@ -4120,11 +5200,11 @@
 
   function downloadNameFromUrl(title, url) {
     const format = downloadFormatFromUrl(url);
-    if (format === 'charx-v3') return `${title}.charx`;
-    if (format.startsWith('png-')) return `${title}.png`;
-    if (format === 'preset-risu-v1') return `${title}.risupreset`;
-    if (format) return `${title}.json`;
-    return `${title}.download`;
+    if (format === 'charx-v3') return appendDateStampToFileName(`${title}.charx`);
+    if (format.startsWith('png-')) return appendDateStampToFileName(`${title}.png`);
+    if (format === 'preset-risu-v1') return appendDateStampToFileName(`${title}.risupreset`);
+    if (format) return appendDateStampToFileName(`${title}.json`);
+    return appendDateStampToFileName(`${title}.download`);
   }
 
   function triggerDownload(blob, name) {
@@ -4147,6 +5227,7 @@
       document.querySelectorAll('a.rrw-card').forEach(updateCard);
     }
     renderDetailButton();
+    renderPageFollowButtons();
     applyFilter();
     updateToolbar();
     if (dialog && dialog.open) renderPanelBody();
@@ -4192,3 +5273,4 @@
     });
   }
 })();
+当前显示realm-risuai-ui-plus.user.js。
