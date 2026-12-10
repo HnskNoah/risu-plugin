@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RisuRealm Wishlist
 // @namespace    https://realm.risuai.net/
-// @version      2.5.1
+// @version      2.5.2
 // @license      MIT
 // @description  给 RisuRealm 添加跨标签页原子同步心愿单（PC默认瀑布流+手机折叠顶栏）：关注作者与新卡检测、手动/批量自定义Tag、图片下方手动标记已下载时间戳（下载/标记自动入单）、原生流式进度条可观测性、文件名自动追加 _yy_mm_dd、防封号串行分卷ZIP与多格式导入导出。
 // @description:en RisuRealm Wishlist (Desktop & Mobile): atomic multi-tab sync, multi-sort (author/downloads/title/date), 1-click Date+Title+URL export, smart multi-format import/export, anti-ban paced queue & zero-OOM large CharX volume ZIP packer, Proton Drive badge & update checker.
@@ -902,15 +902,15 @@
     /* v2.5.1: PC 端全屏设计 + 极简顶栏 + 默认多列瀑布流（仅 >640px 生效，手机端保持原有单列列表） */
     @media (min-width: 641px) {
       dialog.rrw-dialog {
+        block-size: 100dvh;
         border: 0;
         border-radius: 0;
-        height: 100dvh;
+        inline-size: 100%;
         inset: 0;
         margin: 0;
-        max-height: 100dvh;
-        max-width: 100vw;
+        max-block-size: 100dvh;
+        max-inline-size: 100dvw;
         padding: 10px 16px;
-        width: 100vw;
       }
 
       .rrw-panel-header {
@@ -966,31 +966,64 @@
         margin-bottom: 6px;
       }
 
+      /* 严格纵向滚动的响应式卡片网格（支持原生 masonry 时自动渐进增强，彻底避免多列在定高容器内横向溢出） */
       .rrw-list.is-masonry {
-        column-gap: 14px;
-        columns: 260px;
-        display: block;
-        padding: 2px 2px 16px;
+        align-content: start;
+        align-items: start;
+        display: grid;
+        gap: 14px;
+        grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+        overflow-x: clip;
+        overflow-y: auto;
+        padding: 2px 4px 16px 2px;
+        scrollbar-gutter: stable;
       }
 
       @supports (grid-template-rows: masonry) {
         .rrw-list.is-masonry {
-          columns: auto;
-          display: grid;
-          gap: 14px;
-          grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
           grid-template-rows: masonry;
         }
       }
 
       .rrw-list.is-masonry .rrw-item {
-        break-inside: avoid;
+        align-items: stretch;
+        box-sizing: border-box;
         display: flex;
         flex-direction: column;
         gap: 8px;
-        margin-bottom: 12px;
+        margin-bottom: 0;
+        min-inline-size: 0;
+        overflow: clip;
         padding: 10px;
         position: relative;
+      }
+
+      .rrw-list.is-masonry .rrw-item-main,
+      .rrw-list.is-masonry .rrw-item-link {
+        inline-size: 100%;
+        min-inline-size: 0;
+      }
+
+      .rrw-list.is-masonry .rrw-item-title {
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        display: -webkit-box;
+        line-clamp: 2;
+        overflow: clip;
+        overflow-wrap: anywhere;
+        white-space: normal;
+      }
+
+      .rrw-list.is-masonry .rrw-item-meta {
+        overflow: clip;
+        overflow-wrap: anywhere;
+        white-space: normal;
+      }
+
+      .rrw-list.is-masonry .rrw-item-tags {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
       }
 
       .rrw-list.is-masonry .rrw-check-label {
@@ -1769,9 +1802,11 @@
 
   function setupExternalBridgeEvents() {
     window.addEventListener('rrui:meta-updated', scheduleScan);
+    window.addEventListener('rrui:creator-toolbar-ready', renderPageFollowButtons);
     if (pageWin && pageWin !== window && typeof pageWin.addEventListener === 'function') {
       try {
         pageWin.addEventListener('rrui:meta-updated', scheduleScan);
+        pageWin.addEventListener('rrui:creator-toolbar-ready', renderPageFollowButtons);
       } catch (_) {
         // Ignore
       }
@@ -2803,29 +2838,32 @@
   function renderPageFollowButtons() {
     const creatorName = currentCreatorNameFromUrl();
     if (creatorName) {
-      const existing = document.querySelector('.rrw-creator-follow-btn');
       const followed = isAuthorFollowed(creatorName);
-      if (existing) {
-        existing.textContent = followed ? '★ 已关注作者' : '⭐ 关注作者';
-        existing.setAttribute('aria-pressed', String(followed));
-      } else {
-        const heading = document.querySelector('.rrui-creator-toolbar, h1, h2');
-        if (heading) {
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = 'rrw-page-follow-btn rrw-creator-follow-btn';
-          btn.textContent = followed ? '★ 已关注作者' : '⭐ 关注作者';
-          btn.setAttribute('aria-pressed', String(followed));
-          btn.addEventListener('click', (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            toggleFollowAuthor(creatorName);
-          });
-          if (heading.classList && heading.classList.contains('rrui-creator-bar')) {
-            heading.append(btn);
-          } else {
-            heading.insertAdjacentElement('afterend', btn);
+      const toolbarHost = document.querySelector('.rrui-creator-toolbar');
+      const fallbackHeading = document.querySelector('div.container h1, div.container h2');
+      let btn = document.querySelector('.rrw-creator-follow-btn');
+      if (!btn && (toolbarHost || fallbackHeading)) {
+        btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'rrw-page-follow-btn rrw-creator-follow-btn';
+        btn.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const activeCreator = currentCreatorNameFromUrl();
+          if (activeCreator) toggleFollowAuthor(activeCreator);
+        });
+      }
+      if (btn) {
+        btn.textContent = followed ? '★ 已关注作者' : '⭐ 关注作者';
+        btn.setAttribute('aria-pressed', String(followed));
+        // 若 ui-plus 工具栏已就绪，始终将关注按钮停靠在工具栏内（紧邻屏蔽按钮）；否则严格挂在 div.container 作者标题旁
+        if (toolbarHost) {
+          if (btn.parentElement !== toolbarHost) {
+            btn.style.marginLeft = '0';
+            toolbarHost.append(btn);
           }
+        } else if (fallbackHeading && btn.parentElement !== fallbackHeading.parentElement) {
+          fallbackHeading.insertAdjacentElement('afterend', btn);
         }
       }
     }
